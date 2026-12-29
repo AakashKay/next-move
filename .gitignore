@@ -45,7 +45,6 @@ yarn-error.log*
 .DS_Store
 
 # Local chess records and deployment data
-.openai/
 *.pgn
 *.sqlite*
 *.db
@@ -53,3 +52,10 @@ yarn-error.log*
 *.zip
 next-move-journal*.json
 *.key
+
+# Private deployment configuration and local backups
+/.openai/
+*.sqlite3
+*.pgn.gz
+*.p12
+*.pfx

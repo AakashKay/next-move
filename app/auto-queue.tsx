@@ -1,4 +1,5 @@
 "use client";
+import { recordEngine } from "../lib/device-journal";
 import { useEffect, useState } from "react";
 import { Activity, Check, Pause, Play, RotateCcw, Sparkles } from "lucide-react";
 import type { Dashboard, Game } from "../lib/model";
@@ -25,12 +26,8 @@ export function AutoQueue({data,saved,busy,open}:{data:Dashboard;saved:(handle:s
         progress(0);
         const report=await analyzeGame(next,signal,n=>{if(!signal.aborted)progress(Math.round(n));});
         if(signal.aborted) return;
-        const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode([color,opponent,pgn].join("\n")));
-        const version=Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,"0")).join("");
-        const response=await fetch("/api/journal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({profile:handle,kind:"engine",id,data:{version,report}}),signal});
-        if(!response.ok)throw new Error("Analysis could not be saved");
-        const json=await response.json() as {report:AutoReport};
-        if(!signal.aborted && json.report)saved(handle,id,json.report);
+        await recordEngine(handle,next,report,signal);
+        if(!signal.aborted)saved(handle,id,report);
       } catch {if(!signal.aborted)skip(current=>[...current,id]);}
       finally{if(!signal.aborted)progress(0);}
     },500);

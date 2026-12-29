@@ -6,6 +6,7 @@ import "./puzzles.css";
 import "./insights.css";
 import "./mentor.css";
 import "./coaching.css";
+import "./guest.css";
 
 export const metadata: Metadata = {
   title: "Next Move · Chess Training Journal",

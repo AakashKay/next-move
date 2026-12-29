@@ -1,25 +1,43 @@
-import { getArchive } from "../../../lib/chess-feed";
-import { currentHandle, database, ownerId, storeGames } from "../../../lib/journal-server";
+import { FeedError, getArchive, PayloadTooLarge, readJson } from "../../../lib/chess-feed";
+import { validHandle } from "../../../lib/model";
 
 export const dynamic = "force-dynamic";
+
+function respond(data: unknown, status = 200) {
+  return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+}
+
 export async function POST(request: Request) {
-  const owner = await ownerId();
-  if (!owner) return new Response(null, { status: 401 });
-  if (request.headers.get("sec-fetch-site") === "cross-site") return new Response(null, { status: 403 });
-  const handle = await currentHandle(owner);
-  if (!handle) return Response.json({error:"Connect your Chess.com username first."},{status:400});
-  const body = (await request.json().catch(() => ({})) || {}) as { history?: boolean; manual?: boolean; username?: string };
-  if(owner && body.username && body.username!==handle) return Response.json({error:"Profile changed. Refresh before syncing."},{status:409});
-  const existing = await database().prepare("SELECT synced FROM sync_history WHERE handle = ?")
-    .bind(handle).first<{ synced: number }>();
-  if (existing && Date.now() - existing.synced < (owner && body.manual ? 15000 : 5 * 60 * 1000)) {
-    return Response.json({ added: 0, synced: existing.synced, cached: true });
+  const origin = request.headers.get("origin");
+  const site = request.headers.get("sec-fetch-site");
+  if ((origin !== null && origin !== new URL(request.url).origin) || (site !== null && site !== "same-origin")) {
+    return respond({ error: "Sync from the game journal." }, 403);
+  }
+  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+    return respond({ error: "Send a JSON request." }, 415);
+  }
+
+  let body: unknown;
+  try {
+    body = await readJson(request, 512);
+  } catch (error) {
+    return error instanceof PayloadTooLarge
+      ? respond({ error: "The sync request is too large." }, 413)
+      : respond({ error: "The sync request is invalid." }, 400);
+  }
+  const { username, history } = (body ?? {}) as { username?: unknown; history?: unknown };
+  if (typeof username !== "string" || !validHandle(username.trim())) {
+    return respond({ error: "Enter a valid Chess.com username." }, 400);
+  }
+  if (history !== undefined && typeof history !== "boolean") {
+    return respond({ error: "The history option must be true or false." }, 400);
   }
   try {
-    const games = await getArchive(handle, !existing || body.history ? 3 : 2);
-    return Response.json(await storeGames(handle, games));
+    const games = await getArchive(username.trim(), history === false ? 1 : 3);
+    return respond({ games, synced: Date.now() });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "";
-    return Response.json({ error: message.startsWith("Chess.com") ? message : "Chess.com sync is temporarily unavailable." }, { status: 502 });
+    if (error instanceof FeedError) return respond({ error: error.message }, error.status);
+    if (error instanceof PayloadTooLarge) return respond({ error: "This Chess.com archive is too large. Import a PGN instead." }, 502);
+    return respond({ error: "Chess.com sync is temporarily unavailable. Please try again later." }, 502);
   }
 }

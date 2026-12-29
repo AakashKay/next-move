@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { BrainCircuit, BarChart3, BookOpen, CalendarDays, Check, ChevronLeft, ChevronRight, CircleHelp, CloudDownload, Crosshair, Database, Flag, LayoutDashboard, Library, Link2, Menu, Plus, Puzzle, RefreshCw, Search, Settings, Target, Upload, X } from "lucide-react";
-import { type Activity, type Dashboard, type Game, type Goal, type PuzzleResult, type Resource, dateKey, drills, empty, formatDate, monday, parseDate, validHandle } from "../lib/model";
+import { useCallback, useEffect, useRef, useState,  } from "react";
+import { LockKeyhole, LogOut, Save, BrainCircuit, BarChart3, BookOpen, CalendarDays, Check, ChevronLeft, ChevronRight, CircleHelp, CloudDownload, Crosshair, Flag, LayoutDashboard, Library, Link2, Menu, Plus, Puzzle, RefreshCw, Search, Settings, Target, Upload, X } from "lucide-react";
+import { type Activity, type Dashboard, type Game, type Goal, type Resource, dateKey, drills, empty, formatDate, monday, parseDate } from "../lib/model";
 import { Card, Done, GameTable, Overview, goalValue, patternCounts, weekLabel, weeklyPuzzleResults } from "./dashboard";
 import { ActivityForm, GameForm, GoalForm, ImportForm, ResourceForm, ReviewForm, type Write } from "./forms";
 import { Insights } from "./insights";
@@ -14,6 +14,8 @@ import { download, EmptyState, Field, Modal, parsePgn } from "./ui";
 import { AutoQueue, NewLesson } from "./auto-queue";
 import type { AutoReport } from "../lib/auto-review";
 import { Mentor } from "./mentor";
+import { Welcome, SessionControl } from "./guest";
+import { snapshot, syncGames, isLockedOnDisk, change, attempt, unsaved } from "../lib/device-journal";
 import { MotionSettings } from "./motion-settings";
 
 const views = [
@@ -45,15 +47,6 @@ type Dialog =
   | { type:"feedback"; entry:Activity }
   | { type:"import" };
 
-async function api<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(path, body === undefined ? {cache:"no-store"} : {
-    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body),
-  });
-  const data = await response.json().catch(() => ({})) as T & { error?: string };
-  if (!response.ok) throw new Error(data.error || "The journal is temporarily unavailable.");
-  return data as T;
-}
-
 export default function Journal() {
   const [data,setData] = useState<Dashboard>(empty);
   const [ready,setReady] = useState(false);
@@ -66,8 +59,15 @@ export default function Journal() {
   const [syncError,setSyncError] = useState("");
   const [notice,setNotice] = useState("");
   const [mobile,setMobile] = useState(false);
-  const [draft,setDraft] = useState(empty.handle);
-  const [accountBusy,setAccountBusy] = useState(false);
+  const [control,setControl]=useState<"save"|"end"|"delete"|null>(null);
+  const [secured,secure]=useState(false);
+  const accountBusy=control!==null;
+  useEffect(()=>{
+    const protect=(e:BeforeUnloadEvent)=>{if(unsaved()){e.preventDefault();e.returnValue=true;}};
+    const restored=(e:PageTransitionEvent)=>{if(e.persisted)window.location.reload()};
+    window.addEventListener("beforeunload",protect);window.addEventListener("pageshow",restored);
+    return ()=>{window.removeEventListener("beforeunload",protect);window.removeEventListener("pageshow",restored)};
+  },[]);
   const [search,setSearch] = useState("");
   const [gameFilter,setGameFilter] = useState("All reviews");
   const [gameMode,setGameMode] = useState("All time controls");
@@ -88,7 +88,7 @@ export default function Journal() {
     });
   },[]);
   const load = useCallback(async () => {
-    const journal = await api<Dashboard>("/api/journal");
+    const journal = snapshot();
     setData(current => {
       if(current.handle!==journal.handle)return journal;
       const puzzleResults = {...current.puzzleResults,...journal.puzzleResults};
@@ -105,7 +105,7 @@ export default function Journal() {
     if (!handle || syncLock.current) return;
     syncLock.current = true; setSyncing(true); setSyncError("");
     try {
-      const result=await api<{added:number;cached?:boolean}>("/api/sync",{username:handle,manual:!quiet,history});
+      const result=await syncGames(handle,!quiet,history);
       await load();
       if (!quiet) setNotice(result.cached ? "Your game feed is up to date." : result.added ? result.added + " new games imported." : "Sync complete. No new games found.");
     } catch (error) {
@@ -135,7 +135,7 @@ export default function Journal() {
     };
     const initialRoute = requestAnimationFrame(()=>{route();setWeek(monday());});
     window.addEventListener("hashchange",route);
-    Promise.resolve().then(load).then(journal => setDraft(journal.handle)).catch(error => setLoadError(error.message)).finally(() => setReady(true));
+    Promise.resolve().then(load).catch(error => setLoadError(error.message)).finally(() => setReady(true));
     return () => {cancelAnimationFrame(initialRoute);window.removeEventListener("hashchange",route);};
   },[load]);
 
@@ -147,16 +147,17 @@ export default function Journal() {
   useEffect(() => {
     if (!ready || !data.handle || loadError || autoTried.current === data.handle) return;
     autoTried.current = data.handle;
-    if (Date.now()-data.synced > 5*60*1000) queueMicrotask(()=>void refresh(data.handle,true));
+    if (data.synced && Date.now()-data.synced > 5*60*1000) queueMicrotask(()=>void refresh(data.handle,true));
   },[data.handle,data.synced,loadError,ready,refresh]);
 
   useEffect(() => {
     if (!ready || !data.handle || loadError) return;
     const onFocus = () => {
-      if (!document.hidden && !accountBusy && Date.now()-data.synced >= 5*60*1000) void refresh(data.handle,true);
+      if (data.synced && !document.hidden && !accountBusy && Date.now()-data.synced >= 5*60*1000) void refresh(data.handle,true);
     };
     window.addEventListener("focus",onFocus);
-    return () => {window.removeEventListener("focus",onFocus);};
+    const timer=window.setInterval(onFocus,300000);
+    return () => {window.removeEventListener("focus",onFocus);window.clearInterval(timer);};
   },[ready,loadError,data.handle,data.synced,refresh,accountBusy]);
 
   useEffect(() => {
@@ -168,7 +169,7 @@ export default function Journal() {
   const sync = () => void refresh(data.handle);
   const review = (game: Game) => setDialog({type:"review",game});
   const write: Write = async (kind,id,payload,remove) => {
-    await api("/api/journal",{profile:data.handle,kind,id,data:payload,remove});
+    await change(data.handle,kind,id,payload,remove);
     await load();
     if (kind==="activity" && !remove && dialog?.type==="activity" && !dialog.entry) {
       setDialog({type:"feedback",entry:payload as Activity});
@@ -178,9 +179,7 @@ export default function Journal() {
     setNotice(remove ? "Entry deleted." : "Saved to your journal.");
   };
   async function recordPuzzle(id: string, outcome: PuzzleOutcome) {
-    const {progress} = await api<{progress:PuzzleResult}>("/api/journal",{
-      profile:data.handle,kind:"puzzle", id, data:{outcome,date:dateKey()},
-    });
+    const progress=await attempt(data.handle,id,outcome,dateKey());
     setData(current => current.handle===data.handle?({...current,puzzleResults:{...current.puzzleResults,[id]:progress}}):current);
   }
   async function importPgn(text: string, color: string) {
@@ -189,7 +188,7 @@ export default function Journal() {
     let added = 0;
     for (const game of games) {
       if (keys.has(game.id) || (game.url && keys.has(game.url))) continue;
-      await api("/api/journal",{profile:data.handle,kind:"game",id:game.id,data:game});
+      await change(data.handle,"game",game.id,game);
       keys.add(game.id); if (game.url) keys.add(game.url);
       added++;
     }
@@ -197,19 +196,11 @@ export default function Journal() {
     setDialog(null);
     setNotice(added ? added + " PGN games imported." : "These games are already in your journal.");
   }
-  async function updateAccount(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const handle = draft.trim().toLowerCase();
-    if (!validHandle(handle)) { setSyncError("Enter a valid Chess.com username."); return; }
-    setAccountBusy(true); setSyncError(""); autoTried.current = handle;
-    try {
-      await api("/api/journal",{kind:"settings",id:"account",data:{handle}});
-      await load();
-      await refresh(handle);
-      setSearch(""); setGameFilter("All reviews");setGameMode("All time controls");
-      nav("overview");
-    } catch (error) { setSyncError(error instanceof Error ? error.message : "Could not update the account."); }
-    finally { setAccountBusy(false); }
+  function start(profile:Dashboard,manual:boolean){
+    setData(profile);secure(isLockedOnDisk());
+    nav(manual?"games":"overview");
+    if(manual)setDialog({type:"import"});
+    else if(!profile.games.length)setNotice("No recent standard games found. Try importing a PGN.");
   }
 
   const filteredGames = data.games.filter(g => {
@@ -255,19 +246,8 @@ export default function Journal() {
       return <button key={key} type="button" className={view===key?"active":""} aria-current={view===key?"page":undefined} onClick={()=>nav(key)}><Icon size={19}/>{label}{key==="puzzles" && retryCount>0 && <small>{retryCount}</small>}</button>;
     });
   }
-  if(ready && !loadError && !data.handle) return <main className="onboarding">
-    <section className="intro-card"><div className="intro-photo"><div className="brand"><span className="logo"/>Next Move</div></div>
-      <div className="intro-copy"><h1>Train from your games</h1>
-        <p>Connect a public Chess.com username. Stockfish will find decisions worth revisiting and turn them into your first practice plan.</p>
-        <form onSubmit={updateAccount}>
-          <Field label="Chess.com username"><input name="username" autoComplete="off" required maxLength={32} placeholder="Enter your username" value={draft} onChange={e=>setDraft(e.target.value)}/></Field>
-          {syncError&&<p role="alert" className="form-error">{syncError}</p>}
-          <button className="button primary" disabled={accountBusy}>{accountBusy?"Connecting…":"Connect and analyze"}</button>
-        </form>
-        <small>This local preview shares one journal on this machine. Only public games are imported. No Chess.com password is needed.</small>
-      </div>
-    </section>
-  </main>;
+  if(!ready)return <main className="onboarding" role="status"><span className="logo" aria-label="Opening Next Move"/></main>;
+  if(!data.handle)return <Welcome start={start}/>;
   return <div className="shell">
     {mobile && <button type="button" className="mobile-backdrop" aria-label="Close navigation" onClick={() => setMobile(false)}/>}
     <aside className={"sidebar " + (mobile ? "sidebar-open" : "")}>
@@ -275,6 +255,7 @@ export default function Journal() {
       <nav aria-label="Workspace"><div className="nav-kicker">Workspace</div>{menu(["overview","games","patterns"])}</nav>
       <nav aria-label="Training"><div className="nav-kicker">Training</div>{menu(["coach","puzzles","practice","goals","resources"])}</nav>
       <div className="sidebar-bottom">
+        <button className="account-nav session-nav" onClick={()=>setControl("end")}>{secured?<LockKeyhole size={18}/>:<LogOut size={18}/>}{secured?"Lock journal":"End session"}</button>
         <button className={"account-nav "+(view==="account"?"active":"")} onClick={()=>nav("account")}><Settings size={19}/>Settings</button>
         <button className="profile-link" onClick={()=>nav("account")}><span className="profile-badge">{display.slice(0,2).toUpperCase()}<i className={data.synced?"active":""}/></span><span><b>{display}</b><small>Chess.com{data.synced?" linked":""}</small></span><ChevronRight size={15}/></button>
       </div>
@@ -287,6 +268,7 @@ export default function Journal() {
           {view==="overview"?<div className="heading"><h1>Training overview</h1><p>{ready && formatDate(dateKey(),{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</p></div>:<div className="section-crumb"><current.icon size={18}/>{current.label}</div>}
         </div>
         <div className="toolbar-actions">
+          {view==="overview"&&<button type="button" className="text-button session-action" aria-label={secured?"Lock journal":"Save on this device"} title={secured?"Lock journal":"Save on this device"} onClick={()=>setControl(secured?"end":"save")}>{secured?<LockKeyhole size={18}/>:<Save size={18}/>}<span>{secured?"Lock journal":"Save on device"}</span></button>}
           {view==="goals"&&<div className="week-control"><button type="button" aria-label="Previous week" onClick={()=>shiftWeek(-1)}><ChevronLeft size={15}/></button><span><CalendarDays size={15}/>{weekLabel(weekStart)}</span><button type="button" aria-label="Next week" onClick={()=>shiftWeek(1)}><ChevronRight size={15}/></button></div>}
           <button type="button" className="button subtle sync-button" disabled={syncing||!ready} onClick={sync} aria-label={syncing?"Syncing games":"Sync games"} title={data.synced?"Last sync "+new Date(data.synced).toLocaleString():"Sync games"}><RefreshCw size={16} className={syncing?"spinning":""}/><span>{syncing?"Syncing…":"Sync games"}</span></button>
           {view==="overview" && <button className="button primary quick-log" onClick={()=>setDialog({type:"activity"})}><Plus size={18}/>Log practice</button>}
@@ -385,23 +367,29 @@ export default function Journal() {
         {view==="account" && <div className="account-layout">
           <Card title="Chess.com game feed" subtitle="Imports public standard-chess games by username." action={<span className={"pill "+(data.synced ? "win" : "")}>{data.synced ? "Linked" : "Ready to link"}</span>}>
             <div className="account-body">
-              <form onSubmit={updateAccount}><Field label="Chess.com username"><input required maxLength={32} value={draft} onChange={e => setDraft(e.target.value)}/></Field><button className="button primary" disabled={accountBusy || syncing}><Link2 size={16}/> Save and sync</button></form>
+              <div className="device-actions"><strong>{display}</strong><button className="text-button" onClick={()=>setControl("end")}>{secured?"Lock and change player":"End session and change player"}</button></div>
               <p className="helper">{data.synced ? "Last successful sync · "+new Date(data.synced).toLocaleString() : "No successful sync yet"}</p>
-              <p className="helper">The first sync reads up to three monthly archives. Opening or refocusing the app can trigger another check. Stockfish works through them automatically, one at a time.</p>
-              <p className="helper">Each username has a separate journal. Switch back to recover your previous profile.</p>
+              <p className="helper">The first sync checks up to three monthly archives for your 50 most recent standard games. While this tab is visible, Next Move checks for new games every five minutes.</p>
+              <p className="helper">Only the public username and sync option go to the game feed. Stockfish runs in this browser. A username does not prove ownership of a Chess.com account.</p>
               {syncError && <p className="form-error" role="alert">{syncError}</p>}
               <div className="inline-actions"><button className="button subtle" onClick={sync} disabled={syncing}><RefreshCw size={16}/> Sync now</button><button className="button subtle" onClick={() => setDialog({type:"import"})}><Upload size={16}/> Import PGN</button></div>
               <p className="helper affiliation">Next Move is an independent app and is not affiliated with Chess.com.</p>
             </div>
           </Card>
           <div className="account-stack"><MotionSettings/>
-          <Card title="Your journal data" subtitle="Export your games, reviews, practice log, goals, and resource notes.">
-            <div className="account-body"><div className="metric-icon green"><Database size={20}/></div><p>Journal entries are stored in the configured D1 database. Keep exports private.</p>
-              <button className="button subtle" onClick={() => download("next-move-journal.json",JSON.stringify(data,null,2),"application/json")}><CloudDownload size={17}/> Export journal</button></div>
+          <Card title="Your journal" subtitle={secured?"Encrypted on this device":"Temporary session"}>
+            <div className="account-body">
+              <p>{secured?"Changes are encrypted and saved in this browser. Lock the journal before leaving. Use this username and your journal passphrase to reopen it.":"Your notes, puzzles and goals stay in this tab. Refreshing or closing it ends your session. Save on this device to keep your progress."}</p>
+              <div className="device-actions">{!secured&&<button className="button primary" onClick={()=>setControl("save")}><Save size={16}/> Save on this device</button>}
+              <button className="button subtle" onClick={()=>setControl("end")}>{secured?"Lock journal":"End session"}</button></div>
+              <p className="helper">A JSON export includes all your private notes in plain text. Store it somewhere safe.</p>
+              <div className="device-actions">
+              <button className="button subtle" onClick={() => download("next-move-journal.json",JSON.stringify(data,null,2),"application/json")}><CloudDownload size={17}/> Export journal</button>
+              {secured&&<button className="button danger" onClick={()=>setControl("delete")}>Delete saved journal</button>}</div></div>
           </Card></div>
         </div>}
         </>}
-        <footer className="site-footer"><span>Next Move</span><span>Private chess training journal</span></footer>
+        <footer className="site-footer"><span>Next Move</span><span>Your journal stays on this device</span></footer>
       </div>
     </main>
     <nav aria-label="Shortcuts" className="mobile-dock">
@@ -410,6 +398,7 @@ export default function Journal() {
         return <button key={key} className={view===key?"active":""} onClick={()=>nav(key)}><Icon size={20}/>{["Home","Games","Puzzles","Coach","Practice"][index]}</button>;
       })}
     </nav>
+    {control&&<SessionControl kind={control} secured={secured} close={()=>setControl(null)} onSave={()=>{secure(true);setControl(null);setNotice("Journal encrypted and saved in this browser.");}}/>}
     {dialog && <Modal key={dialog.type} title={formTitle} wide={dialog.type==="review"} onClose={() => setDialog(null)}>
       {dialog.type==="feedback" && <SessionFeedback entry={dialog.entry} data={data} close={()=>setDialog(null)} nav={nav}/>}
       {dialog.type==="game" && <GameForm game={dialog.game} write={write}/>}
