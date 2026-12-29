@@ -5,7 +5,7 @@ import { Field, Modal } from "./ui";
 import { begin, unlockDevice, saveOnDevice, endSession, unsaved } from "../lib/device-journal";
 import { validHandle, type Dashboard } from "../lib/model";
 
-export function Welcome({start}:{start:(data:Dashboard,importing:boolean)=>void}){
+export function Welcome({start,twin}:{twin:boolean;start:(data:Dashboard,importing:boolean)=>void}){
   const [mode,setMode]=useState<"start"|"unlock"|"manual">("start");
   const [name,rename]=useState(""),[pass,secret]=useState("");
   const [busy,loading]=useState(false),[problem,warn]=useState("");
@@ -25,13 +25,13 @@ export function Welcome({start}:{start:(data:Dashboard,importing:boolean)=>void}
     <section className="intro-card">
       <div className="intro-photo"><div className="brand"><span className="logo"/>Next Move</div></div>
       <div className="intro-copy">
-        <h1>{unlock?"Unlock your journal":manual?"Import a game":"Train from your games"}</h1>
-        <p>{unlock?"Use the same browser, username and journal passphrase you used when saving.":manual?"Choose a player name, then paste a PGN or select a file. Your moves stay on this device.":"Enter your Chess.com username. Stockfish reviews your recent games and turns missed chances into puzzles and a practice plan."}</p>
+        <h1>{unlock?"Unlock your journal":manual?"Import a game":twin?"Meet your Sparring Twin":"Train from your games"}</h1>
+        <p>{unlock?"Use the same browser, username and journal passphrase you used when saving.":manual?"Choose a player name, then paste a PGN or select a file. Your moves stay on this device.":twin?"Enter your Chess.com username to face a rival built from your moves. Choose Mirror, Pro or Elite.":"Enter your Chess.com username. Stockfish reviews your recent games and turns missed chances into puzzles and a practice plan."}</p>
         <form onSubmit={submit} autoComplete="off">
           <Field label={manual?"Player name":"Chess.com username"}><input required type="text" autoCapitalize="none" autoCorrect="off" spellCheck="false" disabled={busy} autoComplete="off" maxLength={32} placeholder="Your username" value={name} onChange={e=>rename(e.target.value)}/></Field>
           {unlock&&<Field label="Journal passphrase"><input required type="password" autoComplete="off" placeholder="Your local passphrase" value={pass} onChange={e=>secret(e.target.value)}/></Field>}
           {problem&&<p role="alert" className="form-error">{problem}</p>}
-          <button className="button primary" type="submit" disabled={busy}>{busy?<><LoaderCircle className="spinning" size={18}/>{unlock?"Opening journal…":"Finding games…"}</>:unlock?"Unlock journal":manual?"Choose a PGN":"Analyze my games"}</button>
+          <button className="button primary" type="submit" disabled={busy}>{busy?<><LoaderCircle className="spinning" size={18}/>{unlock?"Opening journal…":"Finding games…"}</>:unlock?"Unlock journal":manual?"Choose a PGN":twin?"Meet my twin":"Analyze my games"}</button>
         </form>
         <div className="guest-links">
           {mode==="start"?<><button disabled={busy} className="text-button" onClick={()=>change("manual")}><FileUp size={17}/>Import PGN</button><button disabled={busy} className="text-button" onClick={()=>change("unlock")}><BookLock size={17}/>Unlock saved journal</button></>:<button disabled={busy} className="text-button" onClick={()=>change("start")}>Back to public games</button>}

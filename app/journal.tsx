@@ -16,12 +16,16 @@ import type { AutoReport } from "../lib/auto-review";
 import { Mentor } from "./mentor";
 import { Welcome, SessionControl } from "./guest";
 import { snapshot, syncGames, isLockedOnDisk, change, attempt, unsaved } from "../lib/device-journal";
+import { Swords } from "lucide-react";
+import { TwinRoom, TwinInvite } from "./twin";
+import { score } from "../lib/twin-match";
 import { MotionSettings } from "./motion-settings";
 
 const views = [
   { key:"overview", label:"Overview", icon:LayoutDashboard },
   { key:"games", label:"Game journal", icon:BookOpen },
   { key:"patterns", label:"Insights", icon:BarChart3 },
+  { key:"sparring", label:"Sparring Twin", icon:Swords },
   { key:"coach", label:"Coach", icon:BrainCircuit },
   { key:"practice", label:"Practice plan", icon:Crosshair },
   { key:"puzzles", label:"Puzzles", icon:Puzzle },
@@ -52,6 +56,9 @@ export default function Journal() {
   const [ready,setReady] = useState(false);
   const [loadError,setLoadError] = useState("");
   const [view,setView] = useState("overview");
+  const [twinOpen,setTwinOpen]=useState(false);
+  const [playing,setPlaying]=useState(false);
+  useEffect(()=>{if(view==="sparring")setTwinOpen(true)},[view]);
   const [puzzleId,setPuzzleId] = useState("");
   const [week,setWeek] = useState("");
   const [dialog,setDialog] = useState<Dialog | null>(null);
@@ -171,6 +178,7 @@ export default function Journal() {
   const write: Write = async (kind,id,payload,remove) => {
     await change(data.handle,kind,id,payload,remove);
     await load();
+    if(kind==="activity" && (payload as Activity | null)?.sparring && !remove && id && dialog?.type!=="activity")return;
     if (kind==="activity" && !remove && dialog?.type==="activity" && !dialog.entry) {
       setDialog({type:"feedback",entry:payload as Activity});
       return;
@@ -198,7 +206,7 @@ export default function Journal() {
   }
   function start(profile:Dashboard,manual:boolean){
     setData(profile);secure(isLockedOnDisk());
-    nav(manual?"games":"overview");
+    nav(window.location.hash==="#sparring"?"sparring":manual?"games":"overview");
     if(manual)setDialog({type:"import"});
     else if(!profile.games.length)setNotice("No recent standard games found. Try importing a PGN.");
   }
@@ -247,13 +255,13 @@ export default function Journal() {
     });
   }
   if(!ready)return <main className="onboarding" role="status"><span className="logo" aria-label="Opening Next Move"/></main>;
-  if(!data.handle)return <Welcome start={start}/>;
+  if(!data.handle)return <Welcome start={start} twin={view==="sparring"}/>;
   return <div className="shell">
     {mobile && <button type="button" className="mobile-backdrop" aria-label="Close navigation" onClick={() => setMobile(false)}/>}
     <aside className={"sidebar " + (mobile ? "sidebar-open" : "")}>
       <button type="button" className="brand" onClick={()=>nav("overview")}><span className="logo"/>Next Move</button>
       <nav aria-label="Workspace"><div className="nav-kicker">Workspace</div>{menu(["overview","games","patterns"])}</nav>
-      <nav aria-label="Training"><div className="nav-kicker">Training</div>{menu(["coach","puzzles","practice","goals","resources"])}</nav>
+      <nav aria-label="Training"><div className="nav-kicker">Training</div>{menu(["sparring","coach","puzzles","practice","goals","resources"])}</nav>
       <div className="sidebar-bottom">
         <button className="account-nav session-nav" onClick={()=>setControl("end")}>{secured?<LockKeyhole size={18}/>:<LogOut size={18}/>}{secured?"Lock journal":"End session"}</button>
         <button className={"account-nav "+(view==="account"?"active":"")} onClick={()=>nav("account")}><Settings size={19}/>Settings</button>
@@ -274,14 +282,18 @@ export default function Journal() {
           {view==="overview" && <button className="button primary quick-log" onClick={()=>setDialog({type:"activity"})}><Plus size={18}/>Log practice</button>}
         </div>
       </div>
-      <AutoQueue data={data} key={data.handle} saved={saved} busy={dialog?.type==="review" || accountBusy} open={()=>nav("games")}/>
-      <div className="content" key={view+"-"+data.handle}>
+      <AutoQueue data={data} key={data.handle} saved={saved} busy={dialog?.type==="review" || accountBusy || (view==="sparring" && playing)} open={()=>nav("games")}/>
+      <div className="content" key={data.handle}>
+        {ready && !loadError && (twinOpen || view==="sparring") && <div hidden={view!=="sparring"}>
+          <TwinRoom data={data} name={display} active={view==="sparring"} setPlaying={setPlaying} write={write} temporary={!secured} saveDevice={()=>setControl("save")}/>
+        </div>}
+        <div style={{display:"contents"}} key={view}>
         {loadError && <div className="banner" role="alert"><CircleHelp size={18}/><span>{loadError}</span><button className="text-button" onClick={() => void load().catch(error => setLoadError(error.message))}>Retry</button></div>}
         {syncError && view!=="account" && <div className="banner" role="status"><CircleHelp size={18}/><span>{syncError}</span><button className="text-button" onClick={() => setDialog({type:"import"})}>Import PGN</button><button className="icon-button" aria-label="Dismiss sync message" onClick={() => setSyncError("")}><X size={17}/></button></div>}
         {!ready && <div className="loading-state" role="status"><RefreshCw className="spinning" size={22}/>Opening your journal…</div>}
         {ready && !loadError && <>
         {view==="overview" && <div className="mobile-heading"><h1>Training overview</h1><p>{formatDate(dateKey(),{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</p></div>}
-        {view!=="overview" && <header className="view-header"><div><h1>{current.label}</h1><p>{descriptions[view]}</p></div>
+        {view!=="overview" && view!=="sparring" && <header className="view-header"><div><h1>{current.label}</h1><p>{descriptions[view]}</p></div>
           {view==="games" && <div className="inline-actions"><button className="button subtle" onClick={() => setDialog({type:"import"})}><Upload size={16}/> Import PGN</button><button className="button primary" onClick={() => setDialog({type:"game"})}><Plus size={17}/> Log game</button></div>}
           {view==="practice" && <div className="inline-actions">
             <button className="button subtle" onClick={() => nav("puzzles")}><Puzzle size={16}/> Solve puzzles</button>
@@ -290,6 +302,7 @@ export default function Journal() {
           {view==="goals" && <button className="button primary" onClick={() => setDialog({type:"goal"})}><Plus size={18}/> Add goal</button>}
           {view==="resources" && <button className="button primary" onClick={() => setDialog({type:"resource"})}><Plus size={18}/> Add resource</button>}
         </header>}
+        {view==="overview" && <TwinInvite name={display} playing={playing} open={()=>nav("sparring")}/>}
         {view==="overview" && <Overview data={data} week={weekStart} syncing={syncing} sync={sync} nav={nav} onReview={review} onGoal={() => {setWeek(monday());setDialog({type:"goal"});}} onLog={() => setDialog({type:"activity"})}/>}
         {view==="games" && <Card title="All games" subtitle={data.games.length + (data.games.length === 1 ? " recorded game" : " recorded games")}>
           <div className="filters"><label className="search"><Search size={17}/><input aria-label="Search games" placeholder="Search games or mistakes" value={search} onChange={event => {setSearch(event.target.value);setLimit(25);}}/></label>
@@ -339,7 +352,7 @@ export default function Journal() {
               <div className="table-wrap"><table><thead><tr><th>Session</th><th>Date</th><th>Time</th><th>Result</th><th>Next action</th></tr></thead>
               <tbody>{data.activities.filter(a => practiceFilter==="All sessions" || a.type===practiceFilter).map(a => <tr key={a.id}>
                 <td><button className="text-button" onClick={() => setDialog({type:"activity",entry:a})}>{a.title}</button><small>{a.type}{a.theme && " · "+a.theme}</small></td>
-                <td className="nowrap">{formatDate(a.date)}</td><td>{a.minutes} min</td><td>{a.type==="Puzzles" ? a.solved+"/"+a.attempted+" solved" : "—"}</td><td>{a.next || "—"}</td>
+                <td className="nowrap">{formatDate(a.date)}</td><td>{a.minutes} min</td><td>{a.sparring ? score(a.sparring) : a.type==="Puzzles" ? a.solved+"/"+a.attempted+" solved" : "—"}</td><td>{a.next || "—"}</td>
               </tr>)}</tbody></table></div> : <EmptyState title="No sessions in this view" text="Log a puzzle session, a lesson, or a drill to track your practice."/>}
           </Card>
         </>}
@@ -389,13 +402,14 @@ export default function Journal() {
           </Card></div>
         </div>}
         </>}
+        </div>
         <footer className="site-footer"><span>Next Move</span><span>Your journal stays on this device</span></footer>
       </div>
     </main>
     <nav aria-label="Shortcuts" className="mobile-dock">
-      {["overview","games","puzzles","coach","practice"].map((key,index)=>{
+      {["overview","games","sparring","puzzles","coach","practice"].map((key,index)=>{
         const Icon=views.find(v=>v.key===key)!.icon;
-        return <button key={key} className={view===key?"active":""} onClick={()=>nav(key)}><Icon size={20}/>{["Home","Games","Puzzles","Coach","Practice"][index]}</button>;
+        return <button key={key} className={view===key?"active":""} onClick={()=>nav(key)}><Icon size={20}/>{["Home","Games","Play","Puzzles","Coach","Practice"][index]}</button>;
       })}
     </nav>
     {control&&<SessionControl kind={control} secured={secured} close={()=>setControl(null)} onSave={()=>{secure(true);setControl(null);setNotice("Journal encrypted and saved in this browser.");}}/>}

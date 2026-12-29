@@ -27,7 +27,7 @@ export type Review = { tags: string[]; turningPoint: string; lesson: string; nex
 export type Activity = {
   id: string; type: string; title: string; date: string; minutes: number;
   solved: number; attempted: number; theme: string; notes: string; next: string;
-  resource: string; drill?: string;
+  resource: string; drill?: string; sparring?: import("./twin-match").RecordCard;
 };
 export type Goal = { id: string; title: string; week: string; metric: string; target: number; done: boolean };
 export type Resource = { id: string; name: string; type: string; status: string; cost: string; notes: string; decision: string };

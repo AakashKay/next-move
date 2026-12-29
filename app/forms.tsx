@@ -111,14 +111,14 @@ export function ActivityForm({entry, preset, resources, write}: {entry?: Activit
     if (solved > attempted) throw new Error("Puzzles solved cannot exceed attempts.");
     await write("activity",id,{
       id,type, title:str(form,"title"), date:str(form,"date"), minutes:Number(form.get("minutes")), solved, attempted,
-      theme, notes:str(form,"notes"), next, resource:str(form,"resource"), drill:entry?.drill || preset?.drill,
+      theme, notes:str(form,"notes"), next, resource:str(form,"resource"), drill:entry?.drill || preset?.drill, sparring:entry?.sparring,
     } satisfies Activity);
   }} onDelete={entry ? () => write("activity",entry.id,null,true) : undefined} buttonText="Save session">
     <Field label="Session type"><select name="type" value={type} onChange={event => setType(event.target.value)}><option>Study</option><option>Puzzles</option><option>Drill</option></select></Field>
     <Field label="Date"><input name="date" type="date" required defaultValue={entry?.date || dateKey()}/></Field>
     <Field label="Session title" wide><input name="title" required maxLength={150} defaultValue={entry?.title || preset?.title} placeholder="e.g. Rook endings"/></Field>
     <Field label="Minutes"><input name="minutes" type="number" required min={1} max={1440} defaultValue={entry?.minutes || preset?.minutes || 15}/></Field>
-    <Field label="Theme"><select name="theme" defaultValue={entry?.theme || preset?.theme || ""}><option value="">General practice</option>{categories.map(tag => <option key={tag}>{tag}</option>)}</select></Field>
+    <Field label="Theme"><select name="theme" defaultValue={entry?.theme || preset?.theme || ""}><option value="">General practice</option>{entry?.theme==="Recaptures" && <option>Recaptures</option>}{categories.map(tag => <option key={tag}>{tag}</option>)}</select></Field>
     {type === "Puzzles" && <><span className="helper wide">Next Move saves its own puzzles automatically. Count only outside attempts here, or enter zero to log time alone.</span>
     <Field label="Outside attempts"><input type="number" name="attempted" required min={0} max={10000} defaultValue={entry?.attempted ?? 0}/></Field>
     <Field label="Solved on first try"><input type="number" name="solved" required min={0} max={10000} defaultValue={entry?.solved ?? 0}/></Field></>}
