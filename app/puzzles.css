@@ -1,0 +1,127 @@
+.training-room {
+  --drill-tint:#eaf7f2;
+  --drill-ink:#10674f;
+  display:grid;
+  gap:18px;
+  min-width:0;
+  container-type:inline-size;
+  font-variant-numeric:tabular-nums;
+}
+.training-room .panel { background:white; }
+.drill-stage {
+  display:grid;
+  grid-template-columns:minmax(0,1.2fr) minmax(300px,1fr);
+  grid-template-rows:auto 1fr;
+  grid-template-areas:"board heading" "board coach";
+  gap:0 clamp(22px,3.7cqw,50px);
+  padding:clamp(16px,2.1cqw,28px);
+}
+.drill-heading { grid-area:heading; padding:12px 0 18px; }
+.drill-stage .drill-heading h2 { font:750 clamp(1.45rem,2.6cqw,2rem)/1.17 var(--sans); letter-spacing:-.042em; margin:12px 0 6px; }
+.drill-heading p,.drill-help,.drill-pack header p,.drill-note,.drill-empty { color:var(--muted); font-size:.84rem; }
+.drill-question { margin-top:20px; line-height:1.55; font-size:1.01rem; max-width:48ch; }
+.drill-kicker,.drill-kicker span,.drill-board-tools,.drill-board-tools strong,.drill-board-tools>div,.drill-track,
+.drill-track>div,.drill-line,.drill-line button,.drill-success strong,.drill-actions,.drill-coach footer,
+.drill-pack header,.drill-filters,.drill-empty { display:flex; align-items:center; gap:8px; }
+.drill-kicker,.drill-board-tools,.drill-track,.drill-coach footer,.drill-pack header { justify-content:space-between; }
+.drill-kicker { color:var(--muted); font-size:.78rem; font-weight:650; }
+.drill-kicker span:first-child { color:var(--drill-ink); background:var(--drill-tint); border-radius:20px; padding:5px 10px; gap:6px; }
+.drill-board-area { grid-area:board; width:min(100%,565px); justify-self:center; align-self:start; min-width:0; }
+.drill-board-tools { margin:-4px 0 9px; font-size:.88rem; }
+.drill-board-tools>div { gap:2px; color:var(--muted); }
+.drill-board-tools i { width:14px; aspect-ratio:1; border-radius:50%; background:#202d29; }
+.drill-board-tools i.white { background:white; border:1.5px solid #5d7067; }
+.drill-surface { position:relative; }
+.training-room .puzzle-board { width:100%; grid-template-rows:repeat(8,minmax(0,1fr)); border-radius:8px; outline:0; user-select:none; }
+.training-room .puzzle-board .square { display:grid; place-items:center; position:relative; min-height:0; cursor:pointer; padding:0; border:0; }
+.training-room .puzzle-board .square[aria-disabled=true] { cursor:default; }
+.training-room .puzzle-board .drill-grab { cursor:grab; touch-action:none; }
+.training-room .puzzle-board .square small { font-size:clamp(.57rem,1.22cqw,.76rem); line-height:1.2; }
+.training-room .puzzle-board .square .rank { top:2px; left:3px; }
+.training-room .puzzle-board .square .file { bottom:1px; right:3px; }
+.training-room .puzzle-board .square-selected { background:#cedf79; box-shadow:inset 0 0 0 3px #627733; color:#3b5527; }
+.training-room .puzzle-board .drill-mark { background:#f8d987; color:#76561f; box-shadow:inset 0 0 0 3px #cb8217; }
+.training-room .puzzle-board .square-target::after { position:absolute; content:""; width:26%; aspect-ratio:1; background:#0c3b2a62; border-radius:50%; pointer-events:none; }
+.training-room .puzzle-board .square-capture::after { box-sizing:border-box; width:96%; background:none; border:clamp(3px,.55cqw,6px) solid #08463195; }
+.drill-overlay { position:absolute; inset:0; display:grid; place-items:center; background:#10261d52; border-radius:8px; z-index:4; }
+.drill-overlay>div { max-width:92%; padding:14px; text-align:center; background:white; border-radius:12px; }
+.drill-overlay>div>div { display:flex; gap:4px; margin:10px 0; }
+.drill-overlay div div button { width:clamp(38px,9cqw,54px); aspect-ratio:1; padding:0; display:grid; place-items:center; border-radius:6px; background:var(--drill-tint); border:1px solid var(--line); }
+.drill-surface .drill-return { position:absolute; left:50%; bottom:10px; transform:translateX(-50%); box-shadow:0 3px 10px #11221e33; }
+.drill-coach { grid-area:coach; display:flex; flex-direction:column; gap:14px; border-top:1px solid var(--line); padding-top:17px; }
+.drill-track { font-size:.84rem; }
+.drill-track>div { gap:4px; }
+.drill-track i { width:25px; height:5px; background:#e2e9e5; border-radius:5px; }
+.drill-track i.now { background:#76baa2; }
+.drill-track i.done { background:var(--green); }
+.drill-line { gap:5px; flex-wrap:wrap; }
+.drill-line button { gap:4px; font-size:.85rem; font-weight:650; background:#f5f7f6; padding:5px 8px; border:1px solid var(--line); border-radius:6px; }
+.drill-line button:hover,.drill-line button[aria-pressed=true] { color:var(--drill-ink); background:var(--drill-tint); border-color:#addec9; }
+.drill-feedback { display:grid; gap:8px; font-size:.91rem; line-height:1.5; }
+.drill-feedback:empty { display:none; }
+.drill-wrong,.drill-success,.drill-clue { padding:13px 15px; border-radius:10px; }
+.drill-wrong { background:#fff1e7; color:#873a1a; }
+.drill-wrong .drill-line { margin-top:9px; }
+.drill-wrong button { background:#fff9f4; border-color:#ecdace; }
+.drill-clue { background:#fff7df; color:#71550e; display:flex; gap:8px; }
+.drill-clue svg { margin-top:3px; }
+.drill-success { background:var(--drill-tint); color:#1d4237; }
+.drill-success strong { color:var(--drill-ink); }
+.drill-success p { margin:6px 0 10px; }
+.drill-actions { flex-wrap:wrap; }
+.drill-actions .button { min-height:42px; }
+.drill-actions .primary { flex:1; }
+.drill-coach footer { border-top:1px solid var(--line); padding-top:15px; margin-top:auto; color:var(--muted); font-size:.79rem; flex-wrap:wrap; }
+.drill-coach footer span { margin-left:auto; }
+.drill-pack { padding:20px; }
+.drill-pack header { flex-wrap:wrap; gap:15px; }
+.drill-pack header>div:first-child { min-width:min(100%,230px); }
+.drill-pack header p { margin-top:3px; }
+.drill-pack progress { height:5px; }
+.drill-filters { gap:3px; flex-wrap:wrap; background:#f2f6f4; padding:4px; border-radius:10px; }
+.drill-filters button { background:none; color:var(--muted); padding:7px 10px; font-weight:650; font-size:.8rem; border-radius:7px; border:none; }
+.drill-filters button[aria-pressed=true] { background:white; color:var(--drill-ink); box-shadow:0 1px 4px #143b3021; }
+.drill-filters button span { padding-left:3px; font-weight:500; }
+.drill-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,249px),1fr)); gap:6px; list-style:none; padding:0; margin:19px 0 0; }
+.drill-grid .puzzle-choice { display:flex; align-items:center; width:100%; text-align:left; gap:10px; background:white; height:100%; justify-content:flex-start; padding:12px; border:1px solid var(--line); border-radius:10px; line-height:1.4; }
+.drill-grid .puzzle-choice strong { display:block; font-size:.865rem; }
+.drill-grid .puzzle-choice small { display:block; color:var(--muted); font-size:.76rem; margin-top:2px; }
+.drill-grid .puzzle-choice:hover,.drill-grid .puzzle-choice[aria-current=true] { color:var(--drill-ink); background:var(--drill-tint); border-color:#b5dccd; }
+.drill-grid .puzzle-choice svg:last-child { margin-left:auto; }
+.drill-grid .puzzle-choice svg.drill-new { color:#a9b9b4; }
+.drill-grid .puzzle-choice svg.drill-retry { color:#b7741d; }
+.drill-note,.drill-empty { margin-top:18px; }
+@container (max-width:720px) {
+  .drill-stage { grid-template-columns:minmax(0,1fr); grid-template-rows:auto; grid-template-areas:"heading" "board" "coach"; padding:14px; }
+  .drill-heading { padding:0 0 8px; }
+  .drill-stage .drill-heading h2 { margin:7px 0 3px; font-size:1.32rem; }
+  .drill-question { margin-top:9px; font-size:.91rem; line-height:1.42; max-width:none; }
+  .drill-board-tools { margin:0 0 5px; font-size:.81rem; }
+  .drill-coach { padding-top:13px; gap:10px; border-top:0; }
+  .drill-pack { padding:14px; }
+  .drill-kicker,.drill-heading p { font-size:.75rem; }
+  .drill-filters button { padding:7px; }
+  .drill-kicker span:first-child { padding:3px 8px; }
+  .drill-grid { margin-top:12px; }
+  .drill-actions .button { flex:1; }
+}
+@container (max-width:420px) {
+  .drill-filters { display:grid; grid-template-columns:1fr 1fr; width:100%; }
+  .drill-stage { padding:11px; }
+  .drill-coach footer { font-size:.73rem; }
+}
+.drill-filter-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.drill-filter-row select { background:white; font-size:.81rem; color:var(--ink); min-height:40px; }
+.training-room .puzzle-board .square-capture::after { z-index:4; }
+.training-room .puzzle-board .square:focus-visible { z-index:4; }
+.training-room .drill-surface .drill-return { z-index:5; }
+@container (max-width:500px) {
+  .drill-filter-row,.drill-filter-row select { width:100%; }
+}
+/* Reserve room for each next instruction so the board stays still on phones. */
+@container (max-width:720px) {
+  .drill-stage:has(.drill-track i+i) .drill-question { min-height:4.26em; }
+}
+@container (max-width:375px) {
+  .drill-stage:has(.drill-track i+i) .drill-question { min-height:5.68em; }
+}

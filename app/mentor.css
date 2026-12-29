@@ -1,0 +1,88 @@
+.mentor{container:mentor / inline-size;overflow-wrap:anywhere;--mentor-tint:#eef8f3;--mentor-copy:#53665e}
+.mentor-head,.mentor-buttons,.mentor-goal,.mentor-preview small,.mentor-pager,.mentor-quiz,.mentor-quiz>div,.mentor-note summary,.mentor-letter b{display:flex;align-items:center;gap:9px}
+.mentor-head{gap:12px;padding:18px var(--card);border-bottom:1px solid var(--line)}
+.mentor-mark{display:grid;place-items:center;background:#0e654e;color:#cbf7bd;width:40px;aspect-ratio:1;flex:none;border-radius:12px}
+.mentor-head>.button{margin-left:auto}
+.mentor small,.mentor-ask small{display:block;color:var(--muted);font-size:.79rem;line-height:1.45}
+.mentor-body{display:grid;grid-template-columns:clamp(220px,23%,273px) minmax(0,1fr)}
+.mentor-menu{border-right:1px solid var(--line);padding:16px 12px}
+.mentor-menu button{display:flex;align-items:center;gap:10px;text-align:left;border:0;background:none;color:var(--mentor-copy);font-size:.86rem;font-weight:600;width:100%;border-radius:10px;padding:12px 10px;margin:2px 0;letter-spacing:-.01em}
+.mentor-menu select{display:none}
+.mentor-menu button svg:last-child{margin-left:auto;visibility:hidden}
+.mentor-menu button:hover,.mentor-goal:hover{background:#f4f8f6}
+.mentor-menu button[aria-pressed=true]{color:#0b614a;background:#e3f4eb;font-weight:730}
+.mentor-menu button[aria-pressed=true] svg:last-child{visibility:visible}
+.mentor-answer{position:relative;padding:var(--card);min-width:0}
+.mentor-lesson{display:grid;grid-template-columns:minmax(0,1fr) clamp(183px,22cqw,266px);align-items:start;gap:16px var(--card)}
+.mentor-lesson.mentor-no-board{grid-template-columns:minmax(0,1fr)}
+.mentor-copy h3,.mentor-empty h3{font-size:clamp(1.25rem,2cqw,1.68rem);line-height:1.18;letter-spacing:-.042em;text-wrap:balance}
+.mentor-copy p,.mentor-empty p,.mentor-note p,.mentor-action,.mentor-letter p{font-size:.89rem;line-height:1.52;margin-top:8px;color:var(--mentor-copy);text-wrap:pretty}
+.mentor-action{color:var(--ink);font-weight:620}
+.mentor-game{margin:15px 0 6px;padding-left:11px;border-left:3px solid #88bfa7}
+.mentor-game-label{font-size:.91rem;font-weight:690;line-height:1.3;display:block;margin-bottom:3px}
+.mentor-buttons{margin-top:16px;gap:12px 16px;flex-wrap:wrap}
+.mentor-buttons .button,.mentor-head .button{min-height:37px;padding:9px 13px}
+.mentor-quiz{gap:6px 10px;flex-wrap:wrap;color:var(--mentor-copy);font-size:.82rem;margin-top:12px}
+.mentor-quiz>div{gap:5px}
+.mentor-quiz button,.mentor-pager .icon-button{background:white;border:1px solid var(--line);border-radius:7px;min-width:30px;padding:0 5px;height:30px;color:var(--green);font-size:.8rem;font-weight:680}
+.mentor-quiz button:hover,.mentor-pager .icon-button:hover{background:var(--mentor-tint)}
+.mentor-quiz button[aria-pressed=true]{background:var(--green);border-color:var(--green);color:white}
+.mentor-quiz p{width:100%;margin-top:0;font-size:.82rem}
+.mentor-pager{width:clamp(183px,22cqw,266px);position:absolute;right:var(--card);top:var(--card);gap:6px;color:var(--muted);min-height:30px;font-size:.79rem;font-weight:610;font-variant-numeric:tabular-nums}
+.mentor-pager span{margin-right:auto}
+.mentor-pager .icon-button{width:30px}
+.mentor-preview{margin-top:41px;padding:0;background:none;border:0;display:block;width:100%}
+.mentor-preview .focus-board{width:100%;border-radius:9px;box-shadow:0 1px 4px #0d443415}
+.mentor-preview:hover .focus-board{box-shadow:0 0 0 3px #0f73594a}
+.mentor-preview small{display:flex;gap:6px;justify-content:center;padding-top:9px;font-size:.78rem}
+.mentor-preview small i{border:1px solid #91a099;width:11px;height:11px;background:#fff;border-radius:50%}
+.mentor-preview small i.Black{background:var(--ink);border-color:var(--ink)}
+.mentor-answer:has(.mentor-no-board) .mentor-pager{position:static;margin-bottom:12px}
+.mentor-note,.mentor-letter{grid-column:1/-1;border-radius:10px;padding:12px 15px;background:var(--mentor-tint)}
+.mentor-note summary{font-size:.84rem;font-weight:670;color:var(--green);cursor:pointer;line-height:1.4}
+.mentor-note summary::-webkit-details-marker{display:none}
+.mentor-note summary svg:last-child{margin-left:auto}
+.mentor-note[open] summary svg:last-child{transform:rotate(180deg)}
+.mentor-letter{background:linear-gradient(120deg,#123f34,#085842);color:#e1f6df;padding:18px 20px}
+.mentor-letter b{font-size:.86rem;color:#c6efac}
+.mentor-letter p{color:#f5fffa;line-height:1.65;white-space:pre-wrap}
+.mentor-goal{border:0;border-top:1px solid var(--line);background:#f9fcfa;width:100%;border-radius:0 0 17px 17px;padding:14px var(--card);color:var(--green);text-align:left;font-size:.84rem;font-weight:630}
+.mentor-goal span{margin-right:auto}
+.mentor-goal b{flex:none;font-size:.8rem}
+.mentor-goal progress{width:16%;margin:0;flex:none}
+.mentor-empty{padding:var(--card)}
+.mentor-empty p{margin-bottom:15px}
+.mentor-ask,.mentor-ask label{display:grid;gap:12px;min-width:0}
+.mentor-ask label{font-size:.88rem;font-weight:650;gap:5px}
+.mentor-ask select,.mentor-ask textarea{width:100%;font-weight:470;text-overflow:ellipsis}
+.mentor-ask .button{justify-self:start}
+@container mentor (max-width:900px){
+ .mentor-body{grid-template-columns:minmax(0,1fr)}
+ .mentor-menu{border-right:none;padding:var(--card) var(--card) 0}
+ .mentor-menu button{display:none}
+ .mentor-menu select{display:block;width:100%;background-color:var(--mentor-tint);border-color:#cce6d9;font-weight:680;color:var(--green)}
+}
+@container mentor (max-width:600px){
+ .mentor-head{gap:9px;padding:15px}
+ .mentor-head h2{font-size:1.04rem}
+ .mentor-head small{font-size:.72rem}
+ .mentor-head .button{padding:8px;font-size:.8rem}
+ .mentor-mark{width:34px}
+ .mentor-menu{padding:14px 15px 0}
+ .mentor-answer{display:grid;grid-template-columns:minmax(0,1fr);padding:15px}
+ .mentor-lesson,.mentor-copy{display:contents}
+ .mentor-copy h3{grid-row:1}
+ .mentor-copy>p:first-of-type{grid-row:2}
+ .mentor-action{grid-row:3}
+ .mentor-game{grid-row:4;margin-top:13px}
+ .mentor-copy>p:nth-of-type(2){grid-row:5}
+ .mentor-pager,.mentor-answer:has(.mentor-no-board) .mentor-pager{position:static;grid-row:6;max-width:240px;width:100%;justify-self:center;margin:8px 0}
+ .mentor-preview{grid-row:7;max-width:240px;justify-self:center;margin-top:0}
+ .mentor-quiz{grid-row:8;justify-content:center}
+ .mentor-buttons{grid-row:9;justify-content:center}
+ .mentor-letter,.mentor-note{margin-top:14px}
+ .mentor-goal progress{display:none}
+ .mentor-goal{padding:13px 15px}
+}
+.mentor-copy>.mentor-letter{margin-top:12px;grid-row:2}
+.mentor-copy>.mentor-letter p{color:#f5fffa}

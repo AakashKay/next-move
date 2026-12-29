@@ -1,0 +1,50 @@
+:root{--move-ms:360ms;--page-ms:390ms;--ease:cubic-bezier(.21,.75,.28,1)}
+html[data-motion=quick]{--move-ms:200ms;--page-ms:185ms}
+html[data-motion=off]{--move-ms:0ms;--page-ms:0ms}
+html[data-motion=off] *,html[data-motion=off] *::before,html[data-motion=off] *::after{transition-duration:0s!important;animation-duration:0s!important;scroll-behavior:auto!important}
+@keyframes page-in{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
+@keyframes card-in{from{opacity:.15;transform:translateY(10px) scale(.987)}to{opacity:1;transform:none}}
+@keyframes cross-in{from{opacity:.2}to{opacity:1}}
+.content,.intro-card,.fresh-lesson,.session-body,.mentor-answer,.analysis-notes,.drill-success{animation:page-in var(--page-ms) var(--ease)}
+.dialog[open]{animation:card-in var(--page-ms) var(--ease)}
+.dialog[open]::backdrop,.focus-board{animation:cross-in var(--page-ms) var(--ease)}
+.sidebar nav button,.mobile-dock button,.button,.game-line,.puzzle-choice{transition:background-color 260ms ease,color 230ms ease,box-shadow 240ms ease,transform 210ms var(--ease)}
+.button:active,.mobile-dock button:active{transform:scale(.975)}
+.nav-kicker{font-size:.75rem}
+.panel-head .text-button,.plan-bottom .text-button,.goal-preview strong,.game-name em,.focus-meta,.profile-link small{font-size:.875rem}
+.week-totals button{font-size:.84rem}
+.queue-bar{background:#fdfefd;border-radius:12px;box-shadow:0 4px 20px #102c2414;border:1px solid #dae6df;position:fixed;z-index:3;bottom:20px;right:24px;display:flex;gap:12px;align-items:center;padding:10px 14px;color:var(--green);min-width:240px;max-width:calc(100vw - 28px);animation:page-in var(--page-ms) var(--ease)}
+.queue-bar>div{min-width:0;flex:1}
+.queue-bar b,.queue-bar span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.85rem}
+.queue-bar span{color:var(--muted);font-size:.79rem}
+.queue-bar progress{height:3px;margin-top:4px}
+.fresh-lesson{display:flex;align-items:flex-start;gap:16px;padding:var(--card);background:linear-gradient(120deg,#fff,#f3fbf5)}
+.coach-mark{border-radius:14px;width:42px;height:42px;display:grid;place-items:center;flex:none;background:#133f34;color:#bded96}
+.hint-tag,.lesson-badge{color:var(--green);font-weight:700;font-size:.84rem}
+.lesson-badge{display:flex;align-items:center;gap:5px;white-space:nowrap;margin-left:auto}
+.fresh-lesson h3{font-size:1.03rem;line-height:1.6;font-weight:580;margin:7px 0;letter-spacing:-.01em;white-space:pre-line;overflow-wrap:anywhere}
+.fresh-lesson p{font-size:.91rem;color:#48655a}
+.fresh-lesson .inline-actions{margin-top:14px;gap:14px}
+.onboarding{display:grid;place-items:center;min-height:100dvh;padding:18px;background:radial-gradient(ellipse at 50% 40%,#f8fdf9,#e4eee9)}
+.intro-card{max-width:520px;border-radius:22px;overflow:hidden;background:white;box-shadow:0 18px 75px #123c2920}
+.intro-photo{background:#0d3026 url(/chess-cover.webp) 67% center/cover;height:170px;padding:30px;display:flex;align-items:center}
+.intro-photo .brand{color:white;font-size:1.45rem}
+.intro-copy{padding:clamp(22px,4vw,34px)}
+.intro-copy p,.intro-copy small,.motion-caption{color:var(--muted);display:block}
+.intro-copy h1{font-size:1.77rem;line-height:1.23;margin-bottom:10px}
+.intro-copy form{margin-block:22px;display:grid;gap:12px}
+.intro-copy input:not([type=checkbox]){font-size:1rem;padding:12px}
+.intro-copy small{font-size:.84rem}
+.onboarding-focus .button{margin-top:22px}
+.account-stack{display:grid;gap:var(--gap);min-width:0}
+.speed-group{display:flex;align-items:center;gap:4px;margin:0 var(--card);border-radius:10px;background:#f0f5f2;padding:4px}
+.speed-group button{flex:1;text-transform:capitalize;background:none;border:0;padding:8px;font-weight:640;color:var(--muted);border-radius:8px;font-size:.9rem}
+.speed-group button[aria-pressed=true]{background:white;color:var(--green);box-shadow:0 2px 5px #16433112}
+.motion-caption{font-size:.81rem;margin:13px var(--card) var(--card)}
+@media(max-width:850px){.queue-bar{bottom:calc(73px + env(safe-area-inset-bottom));right:14px}.fresh-lesson{gap:10px}.lesson-badge{display:none}}
+@media(max-width:600px){.coach-mark{display:none}.queue-bar{width:auto;min-width:0;left:14px;right:14px;padding:6px 10px}.queue-bar>div{display:flex;align-items:center;gap:8px}.queue-bar b,.queue-bar span{font-size:.76rem}.queue-bar progress{display:none}.main:has(.queue-bar){padding-bottom:135px}.fresh-lesson h3{font-size:.95rem}}
+@media(prefers-reduced-motion:reduce){:root{--move-ms:0ms;--page-ms:0ms}*,*::before,*::after{transition-duration:0s!important;animation-duration:0s!important}}
+.answer-list{padding:var(--card);border-top:1px solid var(--line);overflow-wrap:anywhere}
+.answer-list summary{cursor:pointer;font-weight:600;color:var(--green-dark);margin-block:12px}
+.answer-list p{white-space:pre-wrap;line-height:1.7}
+.answer-list summary span{margin-left:10px;background:#eaf6ed;padding:3px 8px;border-radius:9px;font-size:.81rem}

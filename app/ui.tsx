@@ -1,0 +1,396 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Chess, type Move, type Square } from "chess.js";
+import { ArrowDownToLine, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ClipboardList, ExternalLink, X, Activity, NotebookPen, Pin, RotateCcw, FlipVertical2, MoveUpRight, Undo2, Cpu, ChevronsUp, Check, Info } from "lucide-react";
+import { type Game, dateKey, safeLink } from "../lib/model";
+
+import { BoardPieces, moveMs, useBoardDrag } from "./board-motion";
+import { advantage, assess, deepNodes, displayScore, feedback, finalEvaluation, keyFor, labelOf, moveKey, numberOf, pieceNames, startAnalysis, variation, type Evaluation, type Report } from "../lib/engine";
+
+export function Field({label, children, wide = false}: {label: string; children: ReactNode; wide?: boolean}) {
+  return <label className={wide ? "field wide" : "field"}><span>{label}</span>{children}</label>;
+}
+
+export function Modal({title, onClose, children, wide = false}: {title: string; onClose: () => void; children: ReactNode; wide?: boolean}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const modal = ref.current;
+    if (modal && !modal.open) modal.showModal();
+    return () => modal?.close();
+  }, []);
+  return <dialog ref={ref} className={wide ? "dialog dialog-wide" : "dialog"} onCancel={event => { event.preventDefault(); onClose(); }} onClick={event => { if(event.target === event.currentTarget) onClose(); }}>
+    <div className="dialog-inner">
+      <div className="dialog-title"><h2>{title}</h2><button type="button" className="icon-button" aria-label="Close dialog" onClick={onClose}><X size={20}/></button></div>
+      {children}
+    </div>
+  </dialog>;
+}
+
+export function EmptyState({title, text, action}: {title: string; text: string; action?: ReactNode}) {
+  return <div className="empty-state"><div className="empty-icon"><ClipboardList size={23}/></div><strong>{title}</strong><p>{text}</p>{action}</div>;
+}
+
+export function GameLink({url}: {url: string}) {
+  const link = safeLink(url);
+  return link ? <a className="button subtle" href={link} target="_blank" rel="noreferrer"><ExternalLink size={16}/> Open source game</a> : null;
+}
+
+export function download(name: string, data: string, type: string) {
+  const url = URL.createObjectURL(new Blob([data], { type }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = name;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function parsePgn(text: string, handle: string, fallbackColor: string): Promise<Game[]> {
+  const sections = text.trim().split(/\r?\n\s*\r?\n(?=\[\w+\s+")/);
+  return Promise.all(sections.map(async section => {
+    const chess = new Chess();
+    chess.loadPgn(section);
+    if (!chess.history().length) throw new Error("A game in this PGN has no playable moves.");
+    const headers = chess.getHeaders();
+    const white = headers.White?.toLowerCase();
+    const black = headers.Black?.toLowerCase();
+    const color = white === handle ? "White" : black === handle ? "Black" : fallbackColor;
+    const result = headers.Result === "1/2-1/2" ? "Draw" : headers.Result === "1-0" ? (color === "White" ? "Win" : "Loss") : headers.Result === "0-1" ? (color === "Black" ? "Win" : "Loss") : "Other";
+    const date = (headers.UTCDate || headers.Date || "").replaceAll(".", "-");
+    const url = [headers.Link, headers.Site].map(value => safeLink(value || "")).find(Boolean) || "";
+    const key = url || JSON.stringify([headers.White,headers.Black,date,headers.UTCTime,chess.history()]);
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+    const id = "pgn:" + Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,"0")).join("");
+    return {
+      id, date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : dateKey(),
+      opponent: (color === "White" ? headers.Black : headers.White) || "Unknown",
+      opening: headers.Opening || headers.ECOUrl?.split("/").pop()?.replaceAll("-", " ") || "Unclassified",
+      color, result, mode: headers.TimeControl || "other", url, pgn: section.trim(), source: "PGN",
+    };
+  }));
+}
+
+export const pieces: Record<string, string> = { p:"♟", r:"♜", n:"♞", b:"♝", q:"♛", k:"♚" };
+type ReplayProps = {
+  game: Game; initialPly?: number; pinned?: number; onPin: (index?: number) => void;
+  assisted?: boolean; children: ReactNode;
+};
+
+export function Replay(props: ReplayProps) {
+  const {game, children} = props;
+  const record = useMemo(() => {
+    try {
+      const imported = new Chess();
+      imported.loadPgn(game.pgn);
+      return {moves:imported.history({verbose:true}), end:finalEvaluation(imported)};
+    } catch { return null; }
+  }, [game.pgn]);
+  if (!record?.moves.length) return <div className="review-layout">
+    <div className="replay-placeholder"><p>{game.pgn ? "This PGN could not be replayed. Check the moves in game details." : "Add PGN moves in game details to enable analysis."}</p></div>
+    <div>{children}</div>
+  </div>;
+  return <Studio key={game.pgn} {...props} {...record}/>;
+}
+
+function Recommendation({move, flip}: {move:Move; flip:boolean}) {
+  const coords = (square:Square) => {
+    const x = square.charCodeAt(0) - 97, y = 8 - Number(square[1]);
+    return flip ? [7.5-x,7.5-y] : [x+.5,y+.5];
+  };
+  const [x1,y1] = coords(move.from), [x2,y2] = coords(move.to);
+  const angle = Math.atan2(y2-y1,x2-x1)*180/Math.PI;
+  const length = Math.hypot(x2-x1,y2-y1) - .16;
+  return <svg className="analysis-arrow" aria-hidden="true" viewBox="0 0 8 8">
+    <g transform={`translate(${x1},${y1}) rotate(${angle})`}>
+      <path d={`M.13 -.08 H${length-.34} V-.22 L${length} 0 L${length-.34} .22 V.08 H.13 Z`}/>
+    </g>
+  </svg>;
+}
+
+type BoardProps = {fen:string;flip:boolean;last?:Move;best?:Move;onPlay:(m:Move)=>void;ended:boolean};
+
+function TryBoard({history, ...props}:BoardProps & {history:Move[]}) {
+  const {fen,flip} = props;
+  const board = useMemo(()=>new Chess(fen),[fen]);
+  const squares = useMemo(()=>board.board().flat(),[board]);
+  return <div className="chessboard analysis-board" role="group" aria-label="Analysis board. Select or drag a piece to try a move.">
+    <BoardControls key={fen+flip} {...props} board={board}/>
+    <BoardPieces history={history} squares={squares} flip={flip}/>
+  </div>;
+}
+
+function BoardControls({fen,board,flip,last,best,onPlay,ended}:BoardProps & {board:Chess}) {
+  const [from,choose] = useState<Square>();
+  const [promotion,promote] = useState<Move[]>([]);
+  const legal = useMemo(()=>from ? board.moves({square:from,verbose:true}) : [],[board,from]);
+  function click(square:Square, origin=from) {
+    if (ended || promotion.length) return;
+    const options = origin && origin!==from ? board.moves({square:origin,verbose:true}) : legal;
+    const candidates = options.filter(m=>m.to===square);
+    if (candidates.length>1) promote(candidates);
+    else if (candidates.length) onPlay(candidates[0]);
+    else choose(square!==origin && board.get(square)?.color===board.turn() ? square : undefined);
+  }
+  const drag = useBoardDrag(fen+flip,choose,(a,b)=>click(b,a));
+  const squares = board.board().flat();
+  if (flip) squares.reverse();
+  const check = board.inCheck();
+  return <>
+    {squares.map((piece,i)=>{
+      const row = Math.floor(i/8), col = i%8;
+      const square = ((flip ? "hgfedcba" : "abcdefgh")[col] + (flip ? row+1 : 8-row)) as Square;
+      const highlight = last?.from===square || last?.to===square;
+      const target = legal.find(m=>m.to===square);
+      const active = !ended && !promotion.length && piece?.color===board.turn();
+      const inCheck = check && piece?.type==="k" && piece.color===board.turn();
+      return <button key={square} type="button" data-square={square}
+        className={["square",(row+col)%2 ? "dark":"", highlight?"played":"", from===square?"picked":"", target ? (target.captured?"can-take":"can-play"):"",inCheck?"in-check":"",active?"can-drag":""].join(" ")}
+        aria-label={square + (piece ? " " + (piece.color==="w" ? "white " : "black ") + pieceNames[piece.type] : "") + (target ? ", play " +target.san : "")}
+        aria-pressed={square===from} onClick={e=>{if(drag.click(e)) click(square);}} tabIndex={active || target ? 0 : -1}
+        onPointerDown={e=>drag.down(e,square,active)} onPointerMove={drag.move} onPointerUp={drag.up}
+        onPointerCancel={drag.up} onLostPointerCapture={drag.up}>
+        {col===0 && <small className="rank">{square[1]}</small>}
+        {row===7 && <small className="file">{square[0]}</small>}
+      </button>;
+    })}
+    {!from && best && <Recommendation key={fen} move={best} flip={flip}/>}
+    {!!promotion.length && <div className="analysis-promotion">
+      <strong>Promote to</strong>
+      {promotion.map(m=><button key={m.san} type="button" className="button subtle" onClick={()=>onPlay(m)}>{pieceNames[m.promotion!]}</button>)}
+      <button type="button" className="button subtle" onClick={()=>promote([])}>Cancel</button>
+    </div>}
+  </>;
+}
+
+function EvaluationChart({moves, data, index, jump}: {moves:Move[]; data:Report; index:number; jump:(i:number)=>void}) {
+  const [hover,setHover] = useState<number>();
+  const spot = hover ?? index;
+  const text = (i:number) => (i === moves.length ? "End" : "Before " + labelOf(moves[i])) + " · " + displayScore(data[i]);
+  const x = (i:number) => 100*i/moves.length;
+  const y = (i:number) => 50-46*advantage(data[i].cp);
+  let path = "", count = 0;
+  for (; count<=moves.length && data[count];count++) {
+    path += (count ? "L" : "M") + x(count) + " " + y(count) + " ";
+  }
+  return <div className="analysis-graph">
+    <div className="analysis-row"><strong>Evaluation</strong><span>{text(spot)}</span></div>
+    <div className="analysis-plot" onPointerMove={event=>{
+      const rect = event.currentTarget.getBoundingClientRect();
+      setHover(Math.max(0,Math.min(moves.length, Math.round((event.clientX - rect.left)/rect.width*moves.length))));
+    }} onPointerLeave={()=>setHover(undefined)}>
+      <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none">
+        {count>1 && <>
+          <path d={path + "L" + x(count-1) + " 0 H0 Z"} fill="#344844"/>
+          <path d={path + "L" + x(count-1) + " 100 H0 Z"} fill="#fafbf9"/>
+          <path d={path} fill="none" stroke="#40b490" strokeWidth="1.8" vectorEffect="non-scaling-stroke"/>
+        </>}
+        <path d="M0 50H100" stroke="#91a79e" strokeWidth="1" strokeDasharray="3 3" vectorEffect="non-scaling-stroke"/>
+      </svg>
+      <span className="graph-cursor" style={{left:x(index)+"%"}}/>
+      {hover!=null && <span className="graph-cursor hover" style={{left:x(hover)+"%"}}/>}
+      <input type="range" min={0} max={moves.length} step={1} value={index} aria-label="Jump to a position on the evaluation graph" aria-valuetext={text(index)} onChange={e=>jump(+e.target.value)}/>
+    </div>
+    <div className="analysis-row graph-labels"><span>White +</span><span>Jump to any position</span><span>Black −</span></div>
+  </div>;
+}
+
+function MoveNavigator({moves, data, index, side, jump}: {moves:Move[]; data:Report; index:number; side:string; jump:(i:number)=>void}) {
+  const moveList = useRef<HTMLDivElement>(null);
+  const grades = moves.map((m,i)=>assess(m,data[i],data[i+1]));
+  const chances = moves.map((m,i)=>({m,i,grade:grades[i]})).filter(({m,grade})=>m.color===side && grade?.severity)
+    .sort((a,b)=>b.grade!.weight-a.grade!.weight).slice(0,4);
+  useEffect(()=>{
+    const list = moveList.current;
+    const selected = list?.querySelector<HTMLButtonElement>("[aria-current=true]");
+    if (!list || !selected) return;
+    if (selected.offsetTop < list.scrollTop || selected.offsetTop+selected.offsetHeight > list.scrollTop+list.clientHeight) {
+      list.scrollTop = selected.offsetTop - list.clientHeight/2 + selected.offsetHeight/2;
+    }
+  },[index]);
+  return <>
+    <div className="analysis-chances">
+      <strong>Your missed chances</strong>
+      <div>{chances.map(({i,m,grade})=><button type="button" key={i} title={grade!.verdict} className={"grade-"+grade!.severity} aria-current={i===index} onClick={()=>jump(i)}>{labelOf(m)}</button>)}
+        {!chances.length && <span>{moves.every((_,i)=>grades[i]) ? "No large swings found." : "Checking your moves…"}</span>}</div>
+    </div>
+    <div className="analysis-row"><strong>Game moves</strong><span>Select a move to review it</span></div>
+    <div ref={moveList} className="analysis-moves">
+      {moves.map((m,i)=>{
+        const grade = grades[i];
+        return <button type="button" key={i} aria-current={i===index} onClick={()=>jump(i)} title={grade?.verdict}>
+          <span>{numberOf(m)}</span>{m.san}
+          {!!grade?.severity && <i className={"grade-"+grade.severity}>{grade.severity===1?"?!":grade.severity===2?"?":"??"}</i>}
+        </button>;
+      })}
+      <button type="button" aria-current={index===moves.length} onClick={()=>jump(moves.length)}>End</button>
+    </div>
+  </>;
+}
+
+function Studio({ game, moves, end, initialPly, pinned, onPin, assisted, children }: ReplayProps & {moves:Move[]; end?:Evaluation}) {
+  const side = game.color === "Black" ? "b" : "w";
+  const [index,setIndex] = useState(() => Number.isInteger(initialPly) ? Math.min(moves.length,Math.max(0,initialPly!)) : Math.max(0,moves.findIndex(m=>m.color===side)));
+  const [flip,setFlip] = useState(side==="b");
+  const [arrow,setArrow] = useState(true);
+  const [notes,setNotes] = useState(false);
+  const [branch,setBranch] = useState<Move[]>([]);
+  const [continuation,setContinuation] = useState<Move[]>([]);
+  const [data,setData] = useState<Report>({});
+  const [retry,setRetry] = useState(0);
+  const [failed,setFailed] = useState(false);
+  const [deep,setDeep] = useState(false);
+  const session = useRef<ReturnType<typeof startAnalysis> | null>(null);
+  const history = useMemo(()=>moves.slice(0,index).concat(branch),[moves,index,branch]);
+  const current = moves[index];
+  const last = branch.at(-1) || moves[index-1];
+  const fen = last?.after ?? moves[0].before;
+  const turn = fen.split(" ")[1] === "w" ? "White" : "Black";
+  const position = keyFor(index,branch);
+  const evaluation = data[position];
+  const after = data[index+1];
+  const grade = current ? assess(current,data[index],after) : undefined;
+  const line = useMemo(()=>variation(fen,evaluation),[fen,evaluation]);
+  const message = useMemo(()=>current && !branch.length && evaluation && after ? feedback(current,evaluation,after,line) : "", [current,branch.length,evaluation,after,line]);
+  const progress = moves.reduce((n,_,i)=>n+Number(!!data[i]), Number(!!data[moves.length]));
+  const total = moves.length+1;
+  const atEnd = index===moves.length;
+  const trial = !!branch.length;
+  const done = !!evaluation?.ending;
+  const refined = evaluation?.nodes >= deepNodes && (trial || atEnd || after?.nodes >= deepNodes);
+  const moveName = (n:number) => moves[n] ? labelOf(moves[n]) : "end position";
+  const hasPin = pinned !== undefined && pinned >= 0 && pinned <= moves.length;
+  const pinnedHere = hasPin && pinned === index;
+  const share = 50 + (flip ? -46 : 46)*advantage(evaluation?.cp || 0);
+  const jump = useCallback((n:number) => {
+    setContinuation([]);
+    setIndex(Math.max(0,Math.min(moves.length,n)));
+    setDeep(false);
+    setBranch([]);
+  }, [moves.length]);
+  function tryMoves(more:Move[]) {
+    if (!more.length || more[0].before!==fen || continuation.length) return;
+    const sequential = more.length>1 && moveMs()>0;
+    setBranch(previous=>previous.concat(sequential ? more.slice(0,1) : more));
+    setContinuation(sequential ? more.slice(1) : []);
+    setDeep(false);
+    setNotes(false);
+  }
+  function undo() {
+    setContinuation([]);
+    setBranch(previous=>previous.slice(0,-1));
+    setDeep(false);
+  }
+  useEffect(()=>{
+    try {
+      const active = startAnalysis(moves,end,setData,()=>setFailed(true));
+      session.current = active;
+      return ()=>{active.close(); session.current=null;};
+    } catch { queueMicrotask(()=>setFailed(true)); }
+  },[moves,end,retry]);
+  useEffect(()=>{
+    if (!continuation.length) {
+      session.current?.select(index,branch,deep);
+      return;
+    }
+    const timer=window.setTimeout(()=>{
+      setBranch(current=>current.concat(continuation[0]));
+      setContinuation(continuation.slice(1));
+    },moveMs()+95);
+    return ()=>window.clearTimeout(timer);
+  },[index,branch,deep,retry,continuation]);
+  useEffect(()=>{
+    function key(event:KeyboardEvent) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.target instanceof HTMLElement && event.target.closest("input,textarea,select,[contenteditable]")) return;
+      if (!["ArrowRight","ArrowLeft"].includes(event.key)) return;
+      event.preventDefault();
+      jump(index+(event.key==="ArrowRight"?1:-1));
+    }
+    document.addEventListener("keydown",key);
+    return ()=>document.removeEventListener("keydown",key);
+  },[index,jump]);
+
+  return <div className="analysis-layout">
+    <div className="analysis-stage">
+      <div className="analysis-row board-heading">
+        <strong><i className={"turn-"+turn}/>{done ? evaluation.ending : turn+" to move"}</strong>
+        <span>{continuation.length ? "Playing line…" : trial ? "Variation" : atEnd ? "End of game" : "Before "+moveName(index)}</span>
+        <b title="Positive scores favor White. M means mate.">{failed && !evaluation ? "—" : displayScore(evaluation)}</b>
+      </div>
+      <div className="analysis-frame">
+        <div className={"analysis-meter"+(flip?" flipped":"")} aria-hidden="true"><div style={{height:share+"%"}}/></div>
+        <TryBoard history={history} fen={fen} flip={flip} last={last} best={arrow && !notes && !continuation.length ? line[0]:undefined} onPlay={m=>tryMoves([m])} ended={done || !!continuation.length}/>
+      </div>
+      <div className="analysis-buttons">
+        <button type="button" aria-label="Flip board" title="Flip board" onClick={()=>setFlip(!flip)}><FlipVertical2 size={17}/></button>
+        <button type="button" aria-label="First position" title="First position" onClick={()=>jump(0)} disabled={!index && !trial}><ChevronsLeft size={18}/></button>
+        <button type="button" aria-label="Previous move" title="Previous game move (←)" onClick={()=>jump(index-1)} disabled={!index}><ChevronLeft size={19}/></button>
+        <span>{index} / {moves.length}</span>
+        <button type="button" aria-label="Next move" title="Next game move (→)" onClick={()=>jump(index+1)} disabled={atEnd}><ChevronRight size={19}/></button>
+        <button type="button" aria-label="Final position" title="Final position" onClick={()=>jump(moves.length)} disabled={atEnd && !trial}><ChevronsRight size={18}/></button>
+        <button type="button" aria-label="Show best move arrow" title="Show best move arrow" aria-pressed={arrow} onClick={()=>{setArrow(!arrow); setNotes(false);}}><MoveUpRight size={18}/></button>
+      </div>
+      {trial ? <div className="variation-actions">
+        <button type="button" className="text-button" onClick={undo}><Undo2 size={15}/>Undo</button>
+        <span>{branch.slice(-4).map(labelOf).join(" ")}</span>
+        <button type="button" className="text-button" onClick={()=>jump(index)}><RotateCcw size={14}/>Back to game</button>
+      </div> : <div className="analysis-row board-tip">
+        <span>{done ? "Game complete" : "Select or drag a piece to try a move."}</span>
+        <button className="text-button" type="button" onClick={()=>download("game.pgn",game.pgn,"application/x-chess-pgn")}><ArrowDownToLine size={14}/>PGN</button>
+      </div>}
+    </div>
+
+    <div className="analysis-panel">
+      <div className="analysis-tabs">
+        <button type="button" aria-pressed={!notes} onClick={()=>setNotes(false)}><Activity size={16}/>Analysis</button>
+        <button type="button" aria-pressed={notes} onClick={()=>{setNotes(true); if (trial) jump(index);}}><NotebookPen size={16}/>Review notes{assisted && <i title="Includes coaching notes"/>}</button>
+      </div>
+      <section hidden={!notes} className="analysis-notes">
+        <div className="review-pin">
+          <button type="button" className="text-button" onClick={()=>onPin(pinnedHere?undefined:index)}><Pin size={15}/>{pinnedHere ? "Unpin " : "Pin "}{moveName(index)}</button>
+          {hasPin && !pinnedHere ? <button type="button" className="text-button" onClick={()=>jump(pinned)}>Go to {moveName(pinned)}</button> : <span>{pinnedHere ? "Save to reopen here" : "Save this position with your review"}</span>}
+        </div>
+        {children}
+      </section>
+      {!notes && <section className="analysis-main">
+        <div className="analysis-row engine-status">
+          <span title="Analyzed locally in your browser"><Cpu size={15}/>Stockfish 19 Lite{evaluation?.depth ? " · Depth "+evaluation.depth : ""}</span>
+          {failed ? <button type="button" className="text-button" onClick={()=>{setFailed(false);setRetry(r=>r+1);}}>Retry engine</button>
+            : <span>{progress===total ? <><Check size={14}/>Analyzed</> : progress ? `${progress} / ${total} positions` : "Starting…"}</span>}
+        </div>
+        {!failed && progress<total && <progress aria-label="Game analysis" max={total} value={progress}/>}
+        {failed && <p role="alert" className="form-error">Stockfish couldn’t finish. You can still replay moves and save notes.</p>}
+        <div className="analysis-insight">
+          <div className="analysis-row">
+            <strong>{trial ? "Exploring "+labelOf(last!) : atEnd ? "Final position" : (current.color === side ? "You played " : "Opponent played ") + labelOf(current)}</strong>
+            {!trial && grade && <span className={"move-grade grade-"+grade.severity}>{grade.verdict}</span>}
+          </div>
+          {done ? <p>{evaluation.ending}{evaluation.mate===0 ? (evaluation.cp>0 ? " · White wins" : " · Black wins") : " · Draw"}</p> :
+            <>
+              <div className="analysis-comparison">
+                {!trial && current && <button type="button" onClick={()=>jump(index+1)} title="Show the game position after this move">
+                  <span>Played</span><b>{current.san}</b><em>{displayScore(after)}</em>
+                </button>}
+                {trial && current && <button type="button" onClick={()=>jump(index)} title="Return to the original position">
+                  <span>Game</span><b>{current.san}</b><em>{displayScore(after)}</em>
+                </button>}
+                <button className="analysis-best" type="button" onClick={()=>tryMoves(line.slice(0,1))} disabled={!line.length || !!continuation.length} title="Try the strongest move">
+                  <span>{trial || atEnd ? "Best next" : "Best"}</span><b>{line[0]?.san || "…"}</b><em>{displayScore(evaluation)}</em>
+                </button>
+              </div>
+              {trial ? <p>{branch.length===1 && data[index]?.line[0]===moveKey(branch[0]) ? "You found the engine’s top choice. " : ""}{turn} to move. Try a reply or return to the game.</p>
+                : atEnd ? <p>The recorded moves end here. Try a continuation for {turn}.</p>
+                : <p>{message || (failed ? "Select a move to replay the game." : "Comparing the two continuations…")}</p>}
+              {!!line.length && <div className="analysis-line"><span>Best line</span>{line.slice(0,5).map((m,i)=>
+                <button type="button" key={i} disabled={!!continuation.length} title={"Explore through "+labelOf(m)} onClick={()=>tryMoves(line.slice(0,i+1))}>{!i || m.color==="w" ? labelOf(m) : m.san}</button>)}</div>}
+            </>}
+          <div className="analysis-row engine-tools">
+            <a href="/engine/SOURCE.txt" target="_blank" rel="noreferrer" title="Local analysis · Stockfish source and license"><Info size={13}/>Engine source</a>
+            {!failed && !done && <button type="button" className="text-button" onClick={()=>setDeep(true)} disabled={refined || deep || !!continuation.length}><ChevronsUp size={14}/>{refined ? "Deep analysis complete" : deep ? "Analyzing deeper…" : "Analyze deeper"}</button>}
+          </div>
+        </div>
+        <EvaluationChart moves={moves} index={index} data={data} jump={jump}/>
+        <MoveNavigator moves={moves} index={index} data={data} jump={jump} side={side}/>
+      </section>}
+    </div>
+  </div>;
+}

@@ -1,0 +1,21 @@
+Stockfish.js 19 Lite, single-threaded WebAssembly build
+Copyright 2026 Chess.com, LLC. Port by Nathan Rugg and contributors.
+Based on Stockfish by T. Romstad, M. Costalba, J. Kiiski, G. Linscott and contributors.
+Neural network by Chris Bao (sscg13).
+
+The worker and WebAssembly module are redistributed without modification
+from stockfish 19.0.2 (npm) under the GNU General Public License, version 3.
+The license is provided in Copying.txt in this directory.
+There is no warranty. See the license for details.
+
+Corresponding source code and build scripts
+https://github.com/nmrugg/stockfish.js/tree/v19.0.2
+https://github.com/nmrugg/stockfish.js/archive/refs/tags/v19.0.2.tar.gz
+
+Build instructions in README.md at that revision
+Use Emscripten 6.0.9 and run npm install followed by npm run build-single-lite.
+Neural network nn-61e7af4bb97d
+https://tests.stockfishchess.org/nns?network_name=nn-61e7af4bb97d
+
+Original release
+https://github.com/nmrugg/stockfish.js/releases/tag/v19.0.2
