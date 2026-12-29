@@ -11,6 +11,7 @@ import { PuzzleRoom } from "./puzzle-room";
 import { nextPuzzle, needsPractice, type PuzzleOutcome } from "../lib/puzzles";
 import { download, EmptyState, Field, Modal, parsePgn } from "./ui";
 
+import { RefreshButton, RefreshStatus, useRefresh } from "./refresh";
 import { AutoQueue, NewLesson } from "./auto-queue";
 import type { AutoReport } from "../lib/auto-review";
 import { Mentor } from "./mentor";
@@ -62,8 +63,6 @@ export default function Journal() {
   const [puzzleId,setPuzzleId] = useState("");
   const [week,setWeek] = useState("");
   const [dialog,setDialog] = useState<Dialog | null>(null);
-  const [syncing,setSyncing] = useState(false);
-  const [syncError,setSyncError] = useState("");
   const [notice,setNotice] = useState("");
   const [mobile,setMobile] = useState(false);
   const [control,setControl]=useState<"save"|"end"|"delete"|null>(null);
@@ -81,7 +80,6 @@ export default function Journal() {
   const [limit,setLimit] = useState(25);
   const [practiceFilter,setPracticeFilter] = useState("All sessions");
 
-  const syncLock = useRef(false);
   useEffect(()=>{try{document.documentElement.dataset.motion=localStorage.getItem("next-move-motion")||"smooth";}catch{}},[]);
   const autoTried = useRef("");
   const weekStart = view==="overview" ? monday() : week || monday();
@@ -108,17 +106,8 @@ export default function Journal() {
     return journal;
   }, []);
 
-  const refresh = useCallback(async (handle: string, quiet = false, history = false) => {
-    if (!handle || syncLock.current) return;
-    syncLock.current = true; setSyncing(true); setSyncError("");
-    try {
-      const result=await syncGames(handle,!quiet,history);
-      await load();
-      if (!quiet) setNotice(result.cached ? "Your game feed is up to date." : result.added ? result.added + " new games imported." : "Sync complete. No new games found.");
-    } catch (error) {
-      setSyncError((error instanceof Error ? error.message : "Chess.com sync did not finish.") + " You can import a PGN or try again.");
-    } finally { syncLock.current = false; setSyncing(false); }
-  },[load]);
+  const {sync,syncing,syncError,setSyncError,refresh,attempt:refreshAttempt,receipt,dismiss}=useRefresh(data,load,syncGames);
+  const reviewBusy=dialog?.type==="review" || accountBusy || (view==="sparring" && playing);
 
   function nav(dest: string) {
     const [section,puzzle] = dest.split("/");
@@ -173,7 +162,6 @@ export default function Journal() {
     return () => clearTimeout(timeout);
   },[notice]);
 
-  const sync = () => void refresh(data.handle);
   const review = (game: Game) => setDialog({type:"review",game});
   const write: Write = async (kind,id,payload,remove) => {
     await change(data.handle,kind,id,payload,remove);
@@ -278,12 +266,13 @@ export default function Journal() {
         <div className="toolbar-actions">
           {view==="overview"&&<button type="button" className="text-button session-action" aria-label={secured?"Lock journal":"Save on this device"} title={secured?"Lock journal":"Save on this device"} onClick={()=>setControl(secured?"end":"save")}>{secured?<LockKeyhole size={18}/>:<Save size={18}/>}<span>{secured?"Lock journal":"Save on device"}</span></button>}
           {view==="goals"&&<div className="week-control"><button type="button" aria-label="Previous week" onClick={()=>shiftWeek(-1)}><ChevronLeft size={15}/></button><span><CalendarDays size={15}/>{weekLabel(weekStart)}</span><button type="button" aria-label="Next week" onClick={()=>shiftWeek(1)}><ChevronRight size={15}/></button></div>}
-          <button type="button" className="button subtle sync-button" disabled={syncing||!ready} onClick={sync} aria-label={syncing?"Syncing games":"Sync games"} title={data.synced?"Last sync "+new Date(data.synced).toLocaleString():"Sync games"}><RefreshCw size={16} className={syncing?"spinning":""}/><span>{syncing?"Syncing…":"Sync games"}</span></button>
-          {view==="overview" && <button className="button primary quick-log" onClick={()=>setDialog({type:"activity"})}><Plus size={18}/>Log practice</button>}
+          <RefreshButton synced={data.synced} busy={syncing} disabled={!ready||!data.handle||accountBusy} run={sync}/>
+          {view==="overview" && <button aria-label="Log practice" title="Log practice" className="button primary quick-log" onClick={()=>setDialog({type:"activity"})}><Plus size={18}/><span>Log practice</span></button>}
         </div>
       </div>
-      <AutoQueue data={data} key={data.handle} saved={saved} busy={dialog?.type==="review" || accountBusy || (view==="sparring" && playing)} open={()=>nav("games")}/>
+      <AutoQueue data={data} key={data.handle} saved={saved} busy={reviewBusy} refreshAttempt={refreshAttempt} open={()=>nav("games")}/>
       <div className="content" key={data.handle}>
+        <RefreshStatus receipt={receipt} data={data} dismiss={dismiss} run={sync} nav={nav} openImport={()=>setDialog({type:"import"})} blocked={reviewBusy}/>
         {ready && !loadError && (twinOpen || view==="sparring") && <div hidden={view!=="sparring"}>
           <TwinRoom data={data} name={display} active={view==="sparring"} setPlaying={setPlaying} write={write} temporary={!secured} saveDevice={()=>setControl("save")}/>
         </div>}
@@ -381,11 +370,12 @@ export default function Journal() {
           <Card title="Chess.com game feed" subtitle="Imports public standard-chess games by username." action={<span className={"pill "+(data.synced ? "win" : "")}>{data.synced ? "Linked" : "Ready to link"}</span>}>
             <div className="account-body">
               <div className="device-actions"><strong>{display}</strong><button className="text-button" onClick={()=>setControl("end")}>{secured?"Lock and change player":"End session and change player"}</button></div>
-              <p className="helper">{data.synced ? "Last successful sync · "+new Date(data.synced).toLocaleString() : "No successful sync yet"}</p>
+              <p className="helper">{data.synced ? "Last successful Chess.com check · "+new Date(data.synced).toLocaleString() : "No successful check yet"}</p>
+              <p className="helper">Use Refresh now after a game. It checks recent Chess.com archives, skips duplicates and retries unfinished reviews. Keep this tab open while Stockfish updates puzzles and your practice plan.</p>
               <p className="helper">The first sync checks up to three monthly archives for your 50 most recent standard games. While this tab is visible, Next Move checks for new games every five minutes.</p>
               <p className="helper">Only the public username and sync option go to the game feed. Stockfish runs in this browser. A username does not prove ownership of a Chess.com account.</p>
               {syncError && <p className="form-error" role="alert">{syncError}</p>}
-              <div className="inline-actions"><button className="button subtle" onClick={sync} disabled={syncing}><RefreshCw size={16}/> Sync now</button><button className="button subtle" onClick={() => setDialog({type:"import"})}><Upload size={16}/> Import PGN</button></div>
+              <div className="inline-actions"><button className="button subtle" onClick={()=>{sync();window.scrollTo({top:0})}} disabled={syncing||accountBusy}><RefreshCw size={16} className={syncing?"spinning":""}/> {syncing?"Checking…":"Refresh now"}</button><button className="button subtle" onClick={() => setDialog({type:"import"})}><Upload size={16}/> Import PGN</button></div>
               <p className="helper affiliation">Next Move is an independent app and is not affiliated with Chess.com.</p>
             </div>
           </Card>

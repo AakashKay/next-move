@@ -10,6 +10,8 @@ import "./twin-board.css";
 import "./twin.css";
 import "./guest.css";
 
+import "./refresh.css";
+
 export const metadata: Metadata = {
   title: "Next Move · Chess Training Journal",
   description: "Review your games, spot recurring mistakes, and make a focused plan for your next session.",

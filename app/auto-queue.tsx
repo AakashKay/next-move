@@ -8,10 +8,13 @@ import { analyzeGame, type AutoReport } from "../lib/auto-review";
 export function needsReport(data:Dashboard,game:Game) {
   return game.pgn?.trim() && !data.reports[game.id];
 }
-export function AutoQueue({data,saved,busy,open}:{data:Dashboard;saved:(handle:string,id:string,report:AutoReport)=>void;busy:boolean;open:()=>void}) {
+export function AutoQueue({data,saved,busy,open,refreshAttempt}:{refreshAttempt:number;data:Dashboard;saved:(handle:string,id:string,report:AutoReport)=>void;busy:boolean;open:()=>void}) {
   const [skips,skip]=useState<string[]>([]);
   const [paused,pause]=useState(false);
   const [percent,progress]=useState(0);
+  useEffect(()=>{
+    if(refreshAttempt){skip([]);pause(false)}
+  },[refreshAttempt]);
   const pending=data.games.filter(g=>needsReport(data,g));
   const next=pending.find(g=>!skips.includes(g.id));
   const idle=busy||paused;
@@ -32,7 +35,9 @@ export function AutoQueue({data,saved,busy,open}:{data:Dashboard;saved:(handle:s
       finally{if(!signal.aborted)progress(0);}
     },500);
     return ()=>{controller.abort();clearTimeout(start);};
-  },[handle,id,pgn,color,opponent,idle,next,saved]);
+  // Reloads can return the same game as a new object. Keep its running search
+  // unless the input moves, player, or selected game actually changed.
+  },[handle,id,pgn,color,opponent,idle,next?.date,next?.url,saved]);
   if(!handle || !pending.length)return null;
   return <div className="queue-bar" role="status">
     <Activity size={17}/>
