@@ -20,6 +20,18 @@ export const numberOf = (m: Move) => m.before.split(" ")[5] + (m.color === "w" ?
 export const labelOf = (m: Move) => numberOf(m) + m.san;
 export const pieceNames = { p:"pawn", n:"knight", b:"bishop", r:"rook", q:"queen", k:"king" };
 
+// An early f-pawn push can leave the king exposed to a queen check.
+export function openKingDiagonal(board:Chess) {
+  const white=board.turn()==="w";
+  const king=white?"e1":"e8", from=white?"d8":"d1", to=white?"h4":"h5";
+  const opponent=white?"b":"w";
+  if(board.get(king)?.type!=="k" || board.get(king)?.color!==board.turn() ||
+     board.get(from)?.type!=="q" || board.get(from)?.color!==opponent ||
+     board.get(white?"f2":"f7") || board.get(white?"g3":"g6") || board.get(to) ||
+     !board.attackers(to,opponent).includes(from))return;
+  return {king,from,to};
+}
+
 export function finalEvaluation(board: Chess): Evaluation | undefined {
   const done = { depth: 0, nodes: Infinity, line: [] };
   if (board.isCheckmate()) return { ...done, ending:"Checkmate", mate:0, cp: board.turn() === "w" ? -mateValue : mateValue };
@@ -81,13 +93,51 @@ function idea(m: Move, continuation?: Move[]) {
 
 }
 
+// Replay the mating attempt on the alternative board. The engine's top line
+// often changes plans, obscuring which threat the recommended move stopped.
+export function mateDefense(best: Move, threat?: Move): string {
+  if (!threat?.san.endsWith("#") || best.color === threat.color) return "";
+  const board = new Chess(best.after);
+  if (board.isGameOver()) return "";
+  const attempt = board.moves({verbose:true}).find(m=>m.lan===threat.lan);
+  if (!attempt) {
+    if (best.to===threat.from && best.captured===threat.piece)
+      return labelOf(best) + " removes the attacking " + pieceNames[threat.piece] + " on " + threat.from + ".";
+    const file=(square:string)=>square.charCodeAt(0);
+    const rank=(square:string)=>Number(square[1]);
+    const dx=file(threat.to)-file(threat.from), dy=rank(threat.to)-rank(threat.from);
+    if ("qrb".includes(threat.piece)) {
+      for(let step=1;step<Math.max(Math.abs(dx),Math.abs(dy));step++) {
+        if(file(best.to)===file(threat.from)+step*Math.sign(dx) && rank(best.to)===rank(threat.from)+step*Math.sign(dy))
+          return labelOf(best)+" blocks the "+pieceNames[threat.piece]+"’s path from "+threat.from+" to "+threat.to+".";
+      }
+    }
+    return "After " + labelOf(best) + ", the move from " + threat.from + " to " + threat.to + " is no longer legal.";
+  }
+  if (attempt.san.endsWith("#")) return "";
+  if (!attempt.san.endsWith("+")) return "After " + labelOf(best) + ", " + labelOf(attempt) + " no longer gives check.";
+  const replies = new Chess(attempt.after).moves({verbose:true});
+  const capture = replies.find(m=>m.captured && m.to===attempt.to);
+  const intro = "After " + labelOf(best) + ", " + labelOf(attempt) + " gives check. ";
+  if (capture?.captured) return intro + "The " + pieceNames[capture.piece] + " on " + capture.from +
+    " can take the " + pieceNames[capture.captured] + " with " + labelOf(capture) + ".";
+  const block = replies.find(m=>m.piece!=="k" && !m.captured);
+  if (block) return intro + "You can block the check with " + labelOf(block) + ".";
+  const escape = replies.find(m=>m.piece==="k");
+  return escape ? intro + "Your king can escape with " + labelOf(escape) + "." : "";
+}
+
 export function feedback(played: Move, before: Evaluation, after: Evaluation, line: Move[]) {
   if (!line.length) return "";
   const reply = variation(played.after, after)[0];
   const best = line[0];
   const grade = assess(played, before, after)!;
   if (grade.verdict === "Missed mate") return (before.mate === 1 ? best.san + " delivers immediate checkmate." : best.san + " starts a forced mate in " + before.mate + " moves.") + " Look for checks before committing to " + played.san + ".";
-  if (grade.verdict === "Allows mate" && reply) return played.san + " allows a forced mate starting with " + reply.san + ". Try " + best.san + " to defend.";
+  if (grade.verdict === "Allows mate" && reply) {
+    const danger = reply.san.endsWith("#") ? "After " + played.san + ", " + reply.san + " is checkmate." :
+      played.san + " allows a forced mate starting with " + reply.san + ".";
+    return danger + " " + (mateDefense(best,reply) || "Try " + best.san + " to defend.");
+  }
   if (grade.severity && reply) {
     const detail = idea(reply);
     const threat = detail.startsWith(reply.san) ? detail : "watch for " + reply.san + ".";

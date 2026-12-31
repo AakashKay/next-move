@@ -5,7 +5,7 @@ import { ArrowRight, CalendarDays, Check, ChevronDown, ChevronRight, Clock3, Plu
 import { type Dashboard, type Game, type CoachingWeek, type Activity, dateKey, formatDate, monday, parseDate, drills } from "../lib/model";
 import { nextPuzzle, recallDate, reviewDue, needsPractice } from "../lib/puzzles";
 import { strength } from "../lib/metrics";
-import { Card, patternCounts, weekLabel } from "./dashboard";
+import { Card, inWeek, patternCounts, weekLabel } from "./dashboard";
 
 function scheduledPlan(data:Dashboard, week:string):CoachingWeek {
   if(data.coachingWeek?.week===week) return data.coachingWeek;
@@ -35,7 +35,7 @@ export function trainingPlan(data:Dashboard,week:string):CoachingWeek {
   const recent=data.games.filter(g=>data.reports[g.id] && g.pgn).slice(0,8);
   const logged=(g:Game)=>data.activities.find(a=>a.drill==="focus-"+g.id);
   const featured=recent.find(g=>!logged(g)&&data.reports[g.id].issues>0);
-  const finished=data.games.filter(g=>{const a=logged(g);return data.reports[g.id]&&a&&a.date>=week&&a.date<=dateKey()});
+  const finished=data.games.filter(g=>{const a=logged(g);return data.reports[g.id]&&a&&inWeek(a.date,week)&&a.date<=dateKey()});
   function block(g:Game){
     const entry=logged(g);
     const report=data.reports[g.id];
@@ -48,7 +48,7 @@ export function trainingPlan(data:Dashboard,week:string):CoachingWeek {
   const theme=block(featured).theme;
   const repeats=recent.filter(g=>data.reports[g.id].review.tags.includes(theme)).length;
   return {...plan,focus:theme+" · Compare two moves against "+featured.opponent+" and explain which one survives the reply.",
-    sample:(repeats?theme+" appeared in "+repeats+" of your last "+recent.length+" automatic reviews. ":"")+"This short session uses a turning point from a recent game. Log it to bring up the next one.",sessions};
+    sample:(repeats?theme+" appeared in "+repeats+" of your last "+recent.length+" automatic reviews. ":"")+"Extra sessions use decisions from recent games. Log one to see the next suggestion. Your weekly target stays the same.",sessions};
 }
 
 type PlanProps = {data:Dashboard;nav:(dest:string)=>void;review:(g:Game)=>void;log:(preset:Partial<Activity>)=>void;edit:(a:Activity)=>void};
@@ -60,25 +60,28 @@ export function PracticePlan({data,nav,review,log,edit}:PlanProps) {
   const plan=(past && data.coachingWeek)||program;
   const linked=(id:string)=>data.activities.find(a=>a.drill===id);
   const todo=plan.sessions.filter(s=>!linked(s.id));
-  const done=plan.sessions.length-todo.length;
+  // A new engine review can suggest an extra session even after the weekly plan is complete.
+  const scheduled=plan.sessions.filter(s=>!s.id.startsWith("focus-"));
+  const done=scheduled.filter(s=>linked(s.id)).length;
   const lead=todo.find(s=>s.date===today) || todo[0];
   const due=data.puzzles.filter(p=>reviewDue(data.puzzleResults[p.id],today));
   const nextDate=data.puzzles.map(p=>recallDate(data.puzzleResults[p.id])).filter((d):d is string=>!!d&&d>today).sort()[0];
   const target=nextPuzzle(data.puzzleResults,undefined,data.puzzles);
   const [selected,select]=useState<string|undefined>();
   const active=plan.sessions.find(s=>s.id===selected) || lead || plan.sessions[0];
-  const train=target && (!data.puzzleResults[target.id]||due.length>0) ? target : undefined;
+  const train=target && (!data.puzzleResults[target.id]||reviewDue(data.puzzleResults[target.id],today)) ? target : undefined;
+  const recall=train && reviewDue(data.puzzleResults[train.id],today);
   const replay=data.games.find(g=>g.id===train?.gameId&&g.pgn)
     ||data.games.find(g=>g.id===active?.gameId&&g.pgn)||data.games.find(g=>g.pgn&&data.reviews[g.id]);
   const theme=train?.theme || active?.theme || "";
-  const twinFocus=theme==="Time management"?"Calculation":theme==="Recaptures"||drills[theme]?theme:theme?"Missed tactics":"";
+  const twinFocus=theme==="Time management"?"Calculation":theme==="Active play"?"Positional play":theme==="Recaptures"||drills[theme]?theme:theme?"Missed tactics":"";
   const twin=()=>nav("sparring/drill"+(twinFocus?"/"+encodeURIComponent(twinFocus):""));
   return <>
     <section className="plan-cover">
       <div className="focus-tag"><CalendarDays size={17}/>{weekLabel(plan.week)}</div>
-      <h2>{past?"First week":done===plan.sessions.length?"Week complete":done+" of "+plan.sessions.length+" sessions complete"}</h2>
+      <h2>{past?"First week":done===scheduled.length?"Week complete":done+" of "+scheduled.length+" planned sessions complete"}</h2>
       <p>{plan.focus}</p>
-      <progress aria-label="Weekly sessions" value={done} max={plan.sessions.length}/>
+      <progress aria-label="Weekly sessions" value={done} max={scheduled.length||1}/>
     </section>
     {!past&&<section className="panel lesson-path" aria-label="Today’s lesson">
       <header><h2>Today’s lesson</h2>
@@ -86,8 +89,8 @@ export function PracticePlan({data,nav,review,log,edit}:PlanProps) {
       </header>
       <div className="lesson-steps">
         {train&&<button type="button" onClick={()=>nav("puzzles/"+train.id)}>
-          <Puzzle size={19}/><span><b>{needsPractice(data.puzzleResults[train.id])?"Retry without hints":due.length?"Recall the idea":"Find a move"}</b>
-          <span>{train.title} · {train.fen.split(" ")[1]==="w"?"White":"Black"} to move. {train.goal==="mate-one"?"Explain why the king cannot escape.":"Predict the reply before you move."}</span></span>
+          <Puzzle size={19}/><span><b>{needsPractice(data.puzzleResults[train.id])?"Retry without hints":recall?"Recall the idea":"Find a move"}</b>
+          <span>{!recall&&train.title+" · "}{train.switched?"Switch sides · ":""}{train.fen.split(" ")[1]==="w"?"White":"Black"} to move. {!recall&&train.goal==="mate-one"?"Explain why the king cannot escape.":"Predict the reply before you move."}</span></span>
         </button>}
         {replay&&<button type="button" onClick={()=>review(replay)}>
           <BookOpen size={19}/><span><b>Replay vs {replay.opponent}</b>
@@ -95,7 +98,7 @@ export function PracticePlan({data,nav,review,log,edit}:PlanProps) {
         </button>}
         <button type="button" onClick={twin}>
           <Swords size={19}/><span><b>Try five moves</b>
-          <span>{twinFocus?twinFocus+" · ":""}Face your Twin. Name the threat before each turn and retry a missed decision.</span></span>
+          <span>{twinFocus&&!recall?twinFocus+" · ":""}Face your Twin. Name the threat before each turn and retry a missed decision.</span></span>
         </button>
         {!train&&!replay&&<button type="button" onClick={()=>nav("games")}>
           <BookOpen size={19}/><span><b>Bring in a game</b><span>Import a game to build puzzles from your own decisions.</span></span>
@@ -112,7 +115,7 @@ export function PracticePlan({data,nav,review,log,edit}:PlanProps) {
             return <article className={(open?"selected ":"")+(recorded?"complete":"")} key={s.id}>
               <button type="button" className="session-info" onClick={()=>select(s.id)} aria-expanded={open}>
                 <span className="session-date">{formatDate(s.date,{weekday:"short"})}<strong>{parseDate(s.date).getDate()}</strong></span>
-                <span><strong>{s.title}</strong><em>{s.minutes} min · {s.theme}{s.date===today?" · Today":""}</em></span>
+                <span><strong>{s.title}</strong><em>{s.id.startsWith("focus-")?"Extra · ":""}{s.minutes} min · {s.theme}{s.date===today?" · Today":""}</em></span>
                 {recorded?<Check size={18}/>:open?<ChevronDown size={17}/>:<ChevronRight size={17}/>}
               </button>
               {open&&<div className="session-body"><p>{s.instructions}</p><div className="inline-actions">
@@ -131,7 +134,7 @@ export function PracticePlan({data,nav,review,log,edit}:PlanProps) {
             <p>Say your plan out loud before checking the answer. “I want to play ___ because if they ___, I can ___.”</p>
             <aside><Check size={17}/><span>On another day, try the position without hints. Can you still explain why the move works?</span></aside>
             {due.length>0&&<div className="lesson-recalls"><b>Due for review</b>
-              {due.slice(0,3).map(p=><button type="button" key={p.id} className="retry-line" onClick={()=>nav("puzzles/"+p.id)}>{p.title} · vs {p.opponent}</button>)}
+              {due.slice(0,3).map(p=><button type="button" key={p.id} className="retry-line" onClick={()=>nav("puzzles/"+p.id)}>Move {p.fen.split(" ")[5]} · {p.fen.split(" ")[1]==="w"?"White":"Black"} vs {p.opponent}{p.switched?" · Switched sides":""}</button>)}
             </div>}
           </div>
         </Card>

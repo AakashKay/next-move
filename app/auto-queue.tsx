@@ -3,20 +3,22 @@ import { recordEngine } from "../lib/device-journal";
 import { useEffect, useState } from "react";
 import { Activity, Check, Pause, Play, RotateCcw, Sparkles } from "lucide-react";
 import type { Dashboard, Game } from "../lib/model";
-import { analyzeGame, type AutoReport } from "../lib/auto-review";
+import { analyzeGame } from "../lib/auto-review";
 
 export function needsReport(data:Dashboard,game:Game) {
   return game.pgn?.trim() && !data.reports[game.id];
 }
-export function AutoQueue({data,saved,busy,open,refreshAttempt}:{refreshAttempt:number;data:Dashboard;saved:(handle:string,id:string,report:AutoReport)=>void;busy:boolean;open:()=>void}) {
-  const [skips,skip]=useState<string[]>([]);
+export function AutoQueue({data,saved,busy,open,refreshAttempt}:{refreshAttempt:number;data:Dashboard;saved:()=>void;busy:boolean;open:(game:Game)=>void}) {
+  const [skips,skip]=useState<{game:Game;message:string}[]>([]);
   const [paused,pause]=useState(false);
   const [percent,progress]=useState(0);
   useEffect(()=>{
     if(refreshAttempt){skip([]);pause(false)}
   },[refreshAttempt]);
   const pending=data.games.filter(g=>needsReport(data,g));
-  const next=pending.find(g=>!skips.includes(g.id));
+  // Editing the game replaces its object, making a corrected PGN eligible again.
+  const failed=new Map(skips.map(entry=>[entry.game,entry.message]));
+  const next=pending.find(game=>!failed.has(game));
   const idle=busy||paused;
   const handle=data.handle;
   const {id="",pgn="",color="",opponent=""}=next??{};
@@ -25,13 +27,19 @@ export function AutoQueue({data,saved,busy,open,refreshAttempt}:{refreshAttempt:
     const controller=new AbortController();
     const {signal}=controller;
     const start=window.setTimeout(async()=>{
+      let saving=false;
       try {
         progress(0);
         const report=await analyzeGame(next,signal,n=>{if(!signal.aborted)progress(Math.round(n));});
         if(signal.aborted) return;
-        await recordEngine(handle,next,report,signal);
-        if(!signal.aborted)saved(handle,id,report);
-      } catch {if(!signal.aborted)skip(current=>[...current,id]);}
+        saving=true;
+        if(await recordEngine(handle,next,report,signal))saved();
+      } catch(error) {
+        if(!signal.aborted){
+          const message=saving&&error instanceof Error?error.message:"Check the PGN or retry Stockfish.";
+          skip(current=>[...current.filter(entry=>entry.game.id!==id),{game:next,message}]);
+        }
+      }
       finally{if(!signal.aborted)progress(0);}
     },500);
     return ()=>{controller.abort();clearTimeout(start);};
@@ -39,13 +47,17 @@ export function AutoQueue({data,saved,busy,open,refreshAttempt}:{refreshAttempt:
   // unless the input moves, player, or selected game actually changed.
   },[handle,id,pgn,color,opponent,idle,next?.date,next?.url,saved]);
   if(!handle || !pending.length)return null;
+  const summary=paused?"Select Resume to continue":busy?"Resumes after play or review":percent+"%";
   return <div className="queue-bar" role="status">
     <Activity size={17}/>
-    <div><b>{!next?"Review needs attention":idle?"Analysis paused":"Analyzing vs "+opponent}</b>
-      <span>{next?(pending.length+" left · "+(idle?"Will resume when ready":percent+"%")):"Check the PGN or retry Stockfish."}</span>
+    <div><b>{!next?"Review failed vs "+pending[0].opponent:idle?"Analysis paused":"Analyzing vs "+opponent}</b>
+      <span>{next?pending.length+" left · "+summary:failed.get(pending[0])}</span>
       {next&&<progress value={percent} max={100} aria-label="Analysis progress"/>}
     </div>
-    {next?<button className="icon-button" aria-label={paused?"Resume analysis":"Pause analysis"} onClick={()=>pause(!paused)}>{paused?<Play size={16}/>:<Pause size={16}/>}</button>:<><button className="text-button" onClick={open}>Games</button><button className="icon-button" aria-label="Retry analysis" onClick={()=>skip([])}><RotateCcw size={17}/></button></>}
+    {next?<button className="icon-button" aria-label={paused?"Resume analysis":"Pause analysis"} onClick={()=>pause(!paused)}>{paused?<Play size={16}/>:<Pause size={16}/>}</button>:<>
+      <button className="text-button" onClick={()=>open(pending[0])}>Edit game</button>
+      <button className="icon-button" aria-label="Retry analysis" onClick={()=>skip([])}><RotateCcw size={17}/></button>
+    </>}
   </div>;
 }
 

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { ArrowRight, ChevronRight, Clock3, Crosshair, Plus, Puzzle, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { type Dashboard, type Game, categories, drills, formatDate } from "../lib/model";
 import { clockSetting, gameOrder, matchingGap, opponentRating, playerRating, strength, thinkTime } from "../lib/metrics";
-import { type GamePuzzle, nextPuzzle } from "../lib/puzzles";
+import { type GamePuzzle, nextPuzzle, reviewDue } from "../lib/puzzles";
 import { Card } from "./dashboard";
 import { EmptyState, Modal } from "./ui";
 
@@ -95,7 +95,7 @@ function Evidence({selection, data, openReview, openPuzzle, drill, spar, close}:
           {time && <small>{time.move} · ~{time.spent}s spent · {Math.floor(time.before/60)}m {Math.floor(time.before%60)}s available</small>}
           <div className="ins-actions">
             <button className="text-button" type="button" onClick={()=>{close(); openReview(game);}}>{reviewLabels[sourceOf(data,game)]}<ArrowRight size={14}/></button>
-            {(data.puzzles ?? []).filter(p=>isPuzzleGame(game,p)).map(p=><button key={p.id} type="button" className="text-button" onClick={()=>{close(); openPuzzle(p.id);}}><Puzzle size={15}/>{p.title}</button>)}
+            {(data.puzzles ?? []).filter(p=>isPuzzleGame(game,p)).map(p=><button key={p.id} type="button" className="text-button" onClick={()=>{close(); openPuzzle(p.id);}}><Puzzle size={15}/>{reviewDue(data.puzzleResults[p.id])?"Recall move "+p.fen.split(" ")[5]:p.title}{p.switched?" · Switched sides":""}</button>)}
           </div>
         </article>;
       })}
@@ -207,8 +207,8 @@ function Pace({games,data,openReview,show}:Group) {
     return time ? [{game:g,...time}] : [];
   }).sort((a,b)=>a.spent-b.spent);
   if (!timed.length) return null;
-  const fastest = timed[0];
   const quick = timed.filter(t=>t.spent<5 && t.before>=60);
+  const fastest = quick[0] ?? timed[0];
   return <section className="panel ins-pace">
     <div className="ins-kicker"><Clock3 size={16}/> Time at the turning point</div>
     <h2>~{fastest.spent}s on {fastest.move}</h2>

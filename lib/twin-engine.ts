@@ -1,9 +1,11 @@
 import { Chess, type Move, type Square } from "chess.js";
-import { assess, feedback, finalEvaluation, labelOf, moveKey, pieceNames, variation, type Evaluation } from "./engine";
+import { assess, feedback, finalEvaluation, labelOf, moveKey, openKingDiagonal, pieceNames, variation, type Evaluation } from "./engine";
+import { appearances, type Match } from "./twin-match";
 
 export type Tier = "mirror" | "pro" | "elite";
 export type Style = { aggression: number; development: number; trades: number };
 export type Grade = {
+  repetition?:boolean;
   prediction?:string; guided?:boolean; continuation?:string[]; held: boolean | null; verdict: string; best: string; bestSan: string; line: string; explanation: string;
 };
 export type Reply = { uci: string; reason: string; pressure: boolean };
@@ -40,12 +42,13 @@ function attributes(m: Move, theme: string, style: Style) {
     Number(develops) * relative(style.development) + Number(isTrade) * relative(style.trades)) / 2;
   const center = ["d4", "d5", "e4", "e5"].includes(m.to);
   const nearKing = targets.some(p => distance(p.square, king.square) === 1);
+  const openedLine = m.piece==="p" && (m.from==="e7" || m.from==="e2") && openKingDiagonal(board);
   const advanced = m.piece === "p" && (m.color === "w" ? Number(m.to[1]) >= 6 : Number(m.to[1]) <= 3);
   let pressure = 0;
   switch (theme) {
     case "Recaptures": pressure = isTrade ? 1 : m.captured ? .35 : 0; break;
     case "Hanging pieces": pressure = loose ? 1 : officers.length ? .85 : m.captured ? .35 : 0; break;
-    case "King safety": pressure = check ? 1 : nearKing ? .8 : 0; break;
+    case "King safety": pressure = check ? 1 : nearKing || openedLine ? .8 : 0; break;
     // The resulting position determines the phase of the player's decision.
     case "Opening principles":
       if (board.moveNumber() <= 12 && remaining.length > 10)
@@ -65,6 +68,7 @@ function attributes(m: Move, theme: string, style: Style) {
     isTrade && theme === "Recaptures" ? "An exchange on " + m.to + ". Check for a stronger reply before taking back." :
     check && officers.length ? "Check and an attack on the " + pieceNames[target!.type] + " on " + target!.square + "." :
     check ? "Check. Compare captures, blocks and king moves." :
+    openedLine ? "The pawn move opens the queen’s diagonal from "+openedLine.from+" to "+openedLine.to+"." :
     fork ? "A fork hits " + officers.slice(0, 2).map(p => p.square).join(" and ") + "." :
     target ? "Attacks the " + (loose ? "undefended " : "") + pieceNames[target.type] + " on " + target.square + "." :
     isTrade ? "An exchange is possible on " + m.to + "." :
@@ -118,7 +122,7 @@ export class TwinEngine {
     });
   }
 
-  private search(board: Chess, nodes: number, count = 1): Promise<Evaluation[]> {
+  private search(board: Chess, nodes: number, count = 1, history?: Match, played?:string): Promise<Evaluation[]> {
     const task = this.tail.then(async () => {
       if (this.stopped) throw new Error("Match stopped.");
       if (!this.worker) {
@@ -126,47 +130,56 @@ export class TwinEngine {
         await this.ask(["uci"], s => s === "uciok");
         await this.ask(["setoption name Hash value 16", "isready"], s => s === "readyok");
       }
-      const rows = new Map<number, Map<number, Evaluation>>();
+      const batches:Evaluation[][]=[];
+      const path=history?.turns.map(t=>t.uci)??[];
+      if(played&&history)path.push(played);
+      const position="position fen "+(history?.fen??board.fen())+(path.length?" moves "+path.join(" "):"");
       // Reset search state so a previous deep grade cannot leak into Mirror.
       const commands = ["ucinewgame", "setoption name MultiPV value " + count,
-        "position fen " + board.fen(), "go nodes " + nodes + " depth 17"];
+        position, "go nodes " + nodes + " depth 17"];
       await this.ask(commands, s => {
         if (s.startsWith("bestmove")) return true;
-        if (!s.startsWith("info depth ") || /upperbound|lowerbound/.test(s)) return false;
+        if (!s.startsWith("info depth ")) return false;
         const match = /depth (\d+).*?multipv (\d+) score (cp|mate) (-?\d+).*?\bpv (.+)/.exec(s);
         if (!match) return false;
         const depth = Number(match[1]), rank = Number(match[2]), score = Number(match[4]) * sign(board);
         const mate = match[3] === "mate" ? Math.abs(score) : undefined;
-        if (!rows.has(depth)) rows.set(depth, new Map());
-        rows.get(depth)!.set(rank, {depth, nodes, mate, cp: mate ? Math.sign(score) * 32000 : score,
+        if(rank===1)batches.push([]);
+        const batch=batches.at(-1);
+        if(!batch || rank!==batch.length+1 || /upperbound|lowerbound/.test(s))return false;
+        batch.push({depth, nodes, mate, cp: mate ? Math.sign(score) * 32000 : score,
           line: match[5].split(/\s+/).slice(0, 6)});
         return false;
       });
-      // A node limit can interrupt a MultiPV pass. Compare only lines from
-      // the same completed depth, with legal and distinct first moves.
+      // A partial batch can repeat a lower depth for only its final ranks.
+      // Keep it separate so it cannot overwrite the last complete batch.
       const legal = new Set(board.moves({verbose: true}).map(moveKey));
-      for (const row of [...rows.values()].reverse()) {
-        const lines = Array.from({length: count}, (_, i) => row.get(i + 1)!);
-        if (lines.every(e => e && legal.has(e.line[0])) && new Set(lines.map(e => e.line[0])).size === count) return lines;
+      let fallback:Evaluation|undefined;
+      for (const lines of batches.reverse()) {
+        if(!lines.length || !legal.has(lines[0].line[0]))continue;
+        fallback??=lines[0];
+        if (lines.length===count && lines.every(e=>e.depth===lines[0].depth && legal.has(e.line[0]))
+          && new Set(lines.map(e=>e.line[0])).size===count)return lines;
       }
+      if(fallback)return [fallback];
       throw new Error("Stockfish could not evaluate this position.");
     });
     this.tail = task.then(() => {}, () => {});
     return task;
   }
 
-  async hint(fen:string) {
-    const [best]=await this.search(new Chess(fen),gradeNodes);
+  async hint(fen:string,history?:Match) {
+    const [best]=await this.search(new Chess(fen),gradeNodes,1,history);
     return best.line[0];
   }
 
-  async grade(fen: string, uci: string): Promise<Grade> {
+  async grade(fen: string, uci: string, history?:Match): Promise<Grade> {
     const board = new Chess(fen);
     const player = sign(board);
     const forced = board.moves().length === 1;
     const afterBoard = new Chess(fen);
     const move = afterBoard.move(uci);
-    const [best] = await this.search(board, gradeNodes);
+    const [best] = await this.search(board, gradeNodes,1,history);
     const moves = variation(fen, best);
     const details = { best: best.line[0], bestSan: moves[0].san, line: moves.slice(0, 4)
       .map((m, i) => i === 0 || m.color === "w" ? labelOf(m) : m.san).join(" ") };
@@ -175,17 +188,23 @@ export class TwinEngine {
       explanation: forced ? "There was only one legal move. This turn is unscored." :
         "Stockfish already saw a decisive disadvantage. This turn is unscored.",
     };
-    const after = finalEvaluation(afterBoard) ?? (await this.search(afterBoard, gradeNodes))[0];
+    // A FEN alone cannot tell us the move has already ended the game.
+    const repetition = history && appearances(history,move.after)>=2;
+    const after:Evaluation = finalEvaluation(afterBoard) ?? (repetition
+      ? {cp:0,depth:0,nodes:0,line:[],ending:"Threefold repetition"}
+      : (await this.search(afterBoard, gradeNodes,1,history,uci))[0]);
     const grade = assess(move, best, after)!;
-    return { ...details, continuation:(grade.top?best.line.slice(1):after.line).slice(0,3), held: grade.severity < 2, verdict: grade.verdict,
-      explanation: feedback(move, best, grade.top ? {...after, line:best.line.slice(1)} : after, moves) };
+    const continuation = (grade.top && !after.ending ? best.line.slice(1) : after.line).slice(0,3);
+    return { ...details, continuation, repetition, held: grade.severity < 2, verdict: grade.verdict,
+      explanation: repetition ? move.san+" repeats the position for the third time and ends the game in a draw." :
+        feedback(move, best, {...after, line:continuation}, moves) };
   }
 
-  async reply(fen: string, theme: string, tier: Tier, style: Style, book: string[] = []): Promise<Reply> {
+  async reply(fen: string, theme: string, tier: Tier, style: Style, book: string[] = [],history?:Match): Promise<Reply> {
     const board = new Chess(fen);
     if (board.isGameOver()) throw new Error("The match has ended.");
     const level = levels[tier];
-    const lines = await this.search(board, level.nodes, Math.min(board.moves().length, level.lines));
+    const lines = await this.search(board, level.nodes, Math.min(board.moves().length, level.lines),history);
     const best = lines[0];
     const options = lines.map((e, rank) => {
       const m = variation(fen, e)[0];

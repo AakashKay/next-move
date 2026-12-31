@@ -48,18 +48,20 @@ export function clockSetting(game: Game) {
   return (base % 60 ? base + "s" : base / 60) + "+" + (seconds[2] || "0");
 }
 
-// Only pair explicit, same-color move numbers in standard Chess.com clock
-// annotations. A missing clock or variation must not shift later timestamps.
+// Anchor each clock to the numbered turn. Black's move number can be omitted
+// when it directly follows White's move. Never infer a time from adjacent clocks.
 export function thinkTime(game: Game, ply?: number) {
   if (ply === undefined || ply < 0 || ply % 2 !== (game.color === "White" ? 0 : 1)) return;
   const control = game.pgn?.match(/^\[TimeControl\s+"(\d+)(?:\+(\d+))?"\]/im);
   if (!control || /^\[FEN /im.test(game.pgn)) return;
-  const moves = game.pgn.slice(game.pgn.lastIndexOf("\n[") + 1);
-  if (moves.includes("(")) return;
+  const moves = game.pgn.replace(/^\[[^\r\n]*\]/gm,"");
+  if (moves.includes("(") || moves.includes(";")) return;
   const turn = Math.floor(ply / 2) + 1;
-  const dots = game.color === "White" ? "\\.(?!\\.)" : "\\.\\.\\.";
+  const white = String.raw`\.(?!\.)\s*`;
+  const black = String.raw`(?:\.\.\.\s*|${white}[^\s{}]+\s+(?:\{[^{}]*\}\s*)?)`;
+  const prefix = game.color === "White" ? white : black;
   function readClock(move: number) {
-    const record = new RegExp(String.raw`(?:^|\s)${move}${dots}\s*([^\s{}]+)\s*\{\s*\[%clk\s+(\d+):(\d+):(\d+(?:\.\d+)?)\]`).exec(moves);
+    const record = new RegExp(String.raw`(?:^|\s)${move}${prefix}(?!\d+\.)([^\s{}]+)\s*\{[^{}]*?\[%clk\s+(\d+):([0-5]\d):([0-5]\d(?:\.\d+)?)\]`).exec(moves);
     if (!record) return;
     return {san: record[1], seconds: 3600*Number(record[2]) + 60*Number(record[3]) + Number(record[4])};
   }

@@ -6,7 +6,7 @@ import { Chess } from "chess.js";
 import { ArrowRight, BookOpen, BrainCircuit, ChevronDown, ChevronLeft, ChevronRight, Clock3, Crosshair, Flag, LineChart, MessageCircle, Puzzle, Sparkles, Swords } from "lucide-react";
 import { type Dashboard, type Game, type Review, categories, drills, formatDate, monday } from "../lib/model";
 import { clockSetting, gameOrder, matchingGap, opponentRating, strength, thinkTime } from "../lib/metrics";
-import type { GamePuzzle } from "../lib/puzzles";
+import { type GamePuzzle, needsPractice, nextPuzzle, reviewDue } from "../lib/puzzles";
 import { goalValue } from "./dashboard";
 import { Piece } from "./piece";
 
@@ -107,36 +107,34 @@ export function buildCoachContext(data:Dashboard) {
 
   const pool = (data.puzzles ?? []).filter(p=>all.has(p.gameId));
   const results = data.puzzleResults;
-  const retry = (p:GamePuzzle)=>{
-    const r = results[p.id];
-    return Boolean(r && (!r.solvedOn || !(r.lastClean ?? r.firstTry)));
-  };
   const attempted = pool.filter(p=>results[p.id]);
-  const missed = attempted.filter(retry);
+  const missed = attempted.filter(p=>needsPractice(results[p.id]));
   const first = attempted.filter(p=>results[p.id].firstTry);
-  const priority = (p:GamePuzzle)=>retry(p)?0:!results[p.id]?1:2;
-  const rank = (p:GamePuzzle)=>Number(!featured.some(e=>e.game.id===p.gameId));
-  pool.sort((a,b)=>priority(a)-priority(b) || rank(a)-rank(b) || b.date.localeCompare(a.date));
+  const next = nextPuzzle(results,undefined,pool);
+  const priority = (p:GamePuzzle)=>p===next ? 0 : reviewDue(results[p.id]) ? 1 : !results[p.id] ? 2 : 3;
+  pool.sort((a,b)=>priority(a)-priority(b));
   const puzzles:Topic = {
     question:"What should I solve?", icon:Puzzle,
-    headline:missed.length?"Retry without a hint":pool.length?"Predict the reply":"Make a position to practice",
+    headline:pool.length?"Predict the reply":"Make a position to practice",
     evidence:attempted.length ? "You solved "+first.length+" of "+count(attempted.length,"position")+" on the first try. "+(missed.length?count(missed.length,"position")+(missed.length===1?" needs":" need")+" another attempt without help.":"Your most recent solve on each was unassisted.")
       : pool.length ? "You have "+count(pool.length,"practice position")+" from your games. Try one without hints to set a baseline." : "There are no practice positions linked to your current games. Analyze a game to look for a tactical opportunity.",
     action:pool.length ? "Take up to a minute. Choose your move and say the strongest reply before touching a piece. Repeat any misses tomorrow." : fallback,
-    examples:pool.length ? pool.map(p=>({...all.get(p.gameId)!,puzzle:p,detail:p.prompt})) : featured,
+    examples:pool.length ? pool.map(p=>({...all.get(p.gameId)!,puzzle:p,detail:reviewDue(results[p.id])?"Try this from memory. What does the opponent threaten?":p.prompt})) : featured,
   };
 
-  const n = Math.min(10,Math.floor(notes.length/2));
+  // Measure the same opponents and games that suggested this focus.
+  const n = Math.min(10,Math.floor(sample.length/2));
   const hits = (rows:Example[])=>rows.filter(e=>e.note?.tags.includes(top.tag)).length;
-  const before = hits(notes.slice(n,n*2)), now = hits(notes.slice(0,n));
+  const before = hits(sample.slice(n,n*2)), now = hits(sample.slice(0,n));
+  const comparison = usePeers?"games with notes against similarly rated opponents":"games with notes";
   const lower = recent.filter(e=>strength(e.game)==="lower").length;
   const progress:Topic = {
     question:"Am I improving?", icon:LineChart,
-    headline:n<3 || !top.rows.length?"Build a comparison":now<before?"Fewer flags in recent games":now===before?"The same pattern persists":"A pattern to retest",
-    evidence:(n>=3 && top.rows.length ? "“"+top.tag+"” appeared in "+now+" of your last "+n+" games with notes and "+before+" of the previous "+n+". ":"You need two groups of games with tagged decisions to see a change. ")+
+    headline:n<3 || !top.rows.length?"Build a comparison":now<before?"Fewer flags in recent games":now===before?"No change between groups":"A pattern to retest",
+    evidence:(n>=3 && top.rows.length ? "“"+top.tag+"” appeared in "+now+" of your last "+n+" "+comparison+" and "+before+" of the previous "+n+". ":"Compare two groups of at least three "+comparison+" once a mistake is tagged. ")+
       (lower>recent.length/2 ? lower+" of "+recent.length+" recent games were against lower-rated opponents, so wins alone can be misleading." : "Time control and opponent strength can affect the comparison."),
     action:"Play two 15+10 games against opponents within "+matchingGap+" rating points. Save a review for each and check "+(top.rows.length?"whether “"+top.tag+"” recurs.":"which decisions repeat."),
-    examples:peers.length?peers:recent, destination:"patterns",
+    examples:sample.length ? n>=3 ? sample.slice(0,n*2) : sample : recent, destination:"patterns",
   };
   const latest:Topic = {
     question:"What did I miss?", icon:Swords,
@@ -190,7 +188,8 @@ function BoardLesson({example,topic,review,solve,data,nav}:{example:Example;topi
   const position = useMemo(()=>preview(example),[example]);
   const letter = data.letters?.[game.id];
   const report = data.reports?.[game.id];
-  const linked = puzzle || data.puzzles?.find(p=>p.gameId===game.id && !data.puzzleResults[p.id]?.solvedOn);
+  const linked = puzzle || nextPuzzle(data.puzzleResults,undefined,data.puzzles.filter(p=>
+    p.gameId===game.id && (!data.puzzleResults[p.id] || reviewDue(data.puzzleResults[p.id]))));
   const launch = ()=>puzzle ? solve(puzzle.id) : review(game);
   const inspect = topic.icon===Swords;
   const readLetter = topic.icon===Sparkles;
@@ -198,17 +197,18 @@ function BoardLesson({example,topic,review,solve,data,nav}:{example:Example;topi
     <b><Sparkles size={16}/> AI coach · vs {game.opponent}</b><p>{letter}</p>
   </div>;
   const tag = note?.tags.find(tag=>habits[tag]);
-  const headline = puzzle?.title || (position?.played ? "Before "+position.played : game.opening);
+  const recall = puzzle && reviewDue(data.puzzleResults[puzzle.id]);
+  const headline = recall ? "Recall position" : puzzle?.title || (position?.played ? "Before "+position.played : game.opening);
   return <div className={"mentor-lesson"+(position?"":" mentor-no-board")}>
     <div className="mentor-copy">
-      <h3>{inspect ? note?.turningPoint || game.opening : topic.headline}</h3>
+      <h3>{recall ? "Recall without a hint" : inspect ? note?.turningPoint || game.opening : topic.headline}</h3>
       {readLetter ? feedback : <><p>{inspect ? note?.lesson || report?.summary || "This game has no lesson yet. Replay it and test the first move you were unsure about." : topic.evidence}</p>
       <div className="mentor-action">{inspect ? note?.next || (tag ? habits[tag][1] : "Choose a second candidate. What changes if your opponent answers with a check?") : topic.action}</div></>}
       <div className="mentor-game">
         <span className="mentor-game-label">{headline} · vs {game.opponent} {opponentRating(game)}</span>
-        <small>{formatDate(game.date)} · {clockSetting(game)||game.mode} · {game.color} · {game.result} · {source(data,example)}</small>
+        <small>{formatDate(game.date)} · {clockSetting(game)||game.mode} · You played {game.color} · {game.result} · {source(data,example)}</small>
       </div>
-      {example.detail && <p>{example.detail}</p>}
+      {example.detail && <p>{puzzle?.switched && <b>Play your opponent’s side. </b>}{example.detail}</p>}
       {topic.icon===Crosshair && note?.next && <p>{note.next}</p>}
       {position && !puzzle && <Challenge {...position.quiz}/>}
       <div className="mentor-buttons">
@@ -218,7 +218,7 @@ function BoardLesson({example,topic,review,solve,data,nav}:{example:Example;topi
         {topic.destination && <button type="button" className="text-button" onClick={()=>nav(topic.destination!)}>Compare games</button>}
       </div>
     </div>
-    {position && <button type="button" className="mentor-preview" onClick={launch} aria-label={puzzle?"Open puzzle "+puzzle.title:"Review game against "+game.opponent}>
+    {position && <button type="button" className="mentor-preview" onClick={launch} aria-label={puzzle?"Open puzzle "+headline:"Review game against "+game.opponent}>
       <span className="focus-board" aria-hidden="true">{position.squares.map((piece,i)=>{
         const row = Math.floor(i/8), file = i%8;
         const coord = position.side==="White" ? "abcdefgh"[file]+(8-row) : "hgfedcba"[file]+(row+1);
@@ -228,9 +228,10 @@ function BoardLesson({example,topic,review,solve,data,nav}:{example:Example;topi
       })}</span>
       <small><i className={position.side}/>{position.side} to move · Move {position.move}</small>
     </button>}
-    {!readLetter && feedback}
+    {!readLetter && !puzzle && feedback}
     {!inspect && !puzzle && (note?.lesson || note?.next || report?.summary) && <details className="mentor-note">
-      <summary><MessageCircle size={15}/>{source(data,example)}{note?.turningPoint?" · "+note.turningPoint:""}<ChevronDown size={16}/></summary>
+      <summary><MessageCircle size={15}/>Show {source(data,example).toLowerCase()}<ChevronDown size={16}/></summary>
+      {note?.turningPoint && <p><strong>{note.turningPoint}</strong></p>}
       {note?.lesson && <p>{note.lesson}</p>}
       {note?.next && topic.icon!==Crosshair && <p><strong>Try this</strong> · {note.next}</p>}
       {report?.summary && report.summary!==note?.lesson && <p><strong>Engine summary</strong> · {report.summary}</p>}

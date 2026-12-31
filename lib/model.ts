@@ -35,7 +35,13 @@ export type CoachingWeek = {
   week: string; focus: string; sample: string;
   sessions: { id: string; date: string; title: string; minutes: number; type: string; theme: string; instructions: string; next: string; gameId?: string }[];
 };
-export type PuzzleResult = { id: string; attemptedOn: string; solvedOn: string | null; firstTry: boolean; solves?: number; lastSolvedOn?: string; lastClean?: boolean };
+export type PuzzleResult = {
+  id: string; attemptedOn: string; solvedOn: string | null; firstTry: boolean;
+  solves?: number; lastSolvedOn?: string; lastClean?: boolean; lastAttemptedOn?: string;
+  reviewStartedOn?: string;
+  /** Monday of each active week. True once the puzzle was solved that week. */
+  weeks?: Record<string, boolean>;
+};
 export type CoachQuestion = { id:string;question:string;gameId:string;createdAt:number;answer:string };
 export type Dashboard = {
   questions:CoachQuestion[];

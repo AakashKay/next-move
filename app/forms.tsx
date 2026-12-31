@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Chess } from "chess.js";
 import { FileUp, Save } from "lucide-react";
 import { categories, dateKey, drills, type Activity, type Game, type Goal, type Resource, type Review } from "../lib/model";
 import { Field, GameLink, Replay } from "./ui";
@@ -34,10 +35,17 @@ function Form({children, onSave, onDelete, buttonText}: {children: ReactNode; on
 export function GameForm({game, write}: {game?: Game; write: Write}) {
   return <Form onSave={async form => {
     const id = game?.id || crypto.randomUUID();
+    const pgn=str(form,"pgn");
+    if(pgn && pgn!==game?.pgn?.trim()){
+      const chess=new Chess();
+      try { chess.loadPgn(pgn); }
+      catch { throw new Error("Check the PGN moves or leave the PGN field blank to save just your notes."); }
+      if(!chess.history().length)throw new Error("The PGN needs at least one move. You can also leave it blank.");
+    }
     await write("game", id, {
       ...game, id, opponent:str(form,"opponent"), date:str(form,"date"), opening:str(form,"opening") || "Unclassified",
       result:str(form,"result"), color:str(form,"color"), mode:str(form,"mode"), rating: Number(form.get("rating")) || undefined,
-      url:str(form,"url"), pgn:str(form,"pgn"), notes:str(form,"notes"), source:game?.source || "Manual",
+      url:str(form,"url"), pgn, notes:str(form,"notes"), source:game?.source || "Manual",
     } satisfies Game);
   }} onDelete={game && game.source !== "Chess.com" ? () => write("game",game.id,null,true) : undefined} buttonText="Save game">
     <Field label="Opponent"><input name="opponent" required maxLength={100} defaultValue={game?.opponent}/></Field>
@@ -49,27 +57,37 @@ export function GameForm({game, write}: {game?: Game; write: Write}) {
     <Field label="Your rating"><input name="rating" type="number" min={1} max={4000} defaultValue={game?.rating}/></Field>
     <Field label="Game link"><input name="url" type="url" maxLength={500} defaultValue={game?.url}/></Field>
     <Field label="PGN" wide><textarea name="pgn" rows={3} maxLength={100000} defaultValue={game?.pgn} placeholder="Paste moves to enable board replay"/></Field>
+    {game?.pgn&&<p className="helper wide">Changing the moves or your color resets this game’s analysis and puzzle results. Your personal notes stay in the journal.</p>}
     <Field label="Game notes" wide><textarea name="notes" rows={2} maxLength={3000} defaultValue={game?.notes}/></Field>
   </Form>;
 }
 export function ImportForm({onImport}: {onImport: (text: string, color: string) => Promise<void>}) {
   const [pgn,setPgn] = useState("");
   const [fileError,setFileError] = useState("");
+  const [reading,setReading] = useState(false);
+  const fileRead=useRef(0);
   return <Form onSave={async form => {
+    if (reading) throw new Error("Wait for the file to finish loading.");
+    if (fileError) throw new Error("Choose a different file or paste the moves below.");
     if (!pgn.trim()) throw new Error("Choose a PGN file or paste game moves.");
     await onImport(pgn,str(form,"color"));
   }} buttonText="Import games">
     <label className="pgn-file wide"><FileUp size={19}/> Choose a .pgn file<input type="file" accept=".pgn,.txt,application/x-chess-pgn" onChange={async event => {
       const file = event.target.files?.[0];
       if (!file) return;
+      const read=++fileRead.current;
+      setReading(true);
       setFileError("");
       try {
         if (file.size > 2000000) throw new Error("Choose a PGN file under 2 MB.");
-        setPgn(await file.text());
-      } catch (error) { setFileError(error instanceof Error ? error.message : "Could not read the file."); }
+        const text=await file.text();
+        if(read===fileRead.current)setPgn(text);
+      } catch (error) {
+        if(read===fileRead.current)setFileError(error instanceof Error ? error.message : "Could not read the file.");
+      } finally {if(read===fileRead.current)setReading(false);}
     }}/></label>
     {fileError && <p className="form-error wide" role="alert">{fileError}</p>}
-    <Field label="PGN text" wide><textarea name="pgn" rows={8} value={pgn} onChange={event => setPgn(event.target.value)} placeholder={'[White "Your username"]\n[Black "Opponent"]\n\n1. e4 e5 2. Nf3 Nc6'}/></Field>
+    <Field label={reading?"Reading file…":"PGN text"} wide><textarea name="pgn" rows={8} value={pgn} disabled={reading} onChange={event => {setFileError("");setPgn(event.target.value)}} placeholder={'[White "Your username"]\n[Black "Opponent"]\n\n1. e4 e5 2. Nf3 Nc6'}/></Field>
     <Field label="Your color if your username is absent" wide><select name="color"><option>White</option><option>Black</option></select></Field>
   </Form>;
 }

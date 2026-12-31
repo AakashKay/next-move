@@ -46,24 +46,33 @@ export function download(name: string, data: string, type: string) {
 }
 
 export async function parsePgn(text: string, handle: string, fallbackColor: string): Promise<Game[]> {
-  const sections = text.trim().split(/\r?\n\s*\r?\n(?=\[\w+\s+")/);
-  return Promise.all(sections.map(async section => {
+  const sections = text.trim().split(/\r?\n\s*\r?\n[ \t]*(?=\[\w+\s+")/);
+  return Promise.all(sections.map(async (section,index) => {
     const chess = new Chess();
-    chess.loadPgn(section);
-    if (!chess.history().length) throw new Error("A game in this PGN has no playable moves.");
+    try { chess.loadPgn(section); }
+    catch { throw new Error("Check game "+(index+1)+" for invalid moves or missing PGN headers. No games were imported."); }
+    const moves = chess.history();
+    if (!moves.length) throw new Error("Game "+(index+1)+" has no playable moves. No games were imported.");
     const headers = chess.getHeaders();
     const white = headers.White?.toLowerCase();
     const black = headers.Black?.toLowerCase();
     const color = white === handle ? "White" : black === handle ? "Black" : fallbackColor;
     const result = headers.Result === "1/2-1/2" ? "Draw" : headers.Result === "1-0" ? (color === "White" ? "Win" : "Loss") : headers.Result === "0-1" ? (color === "Black" ? "Win" : "Loss") : "Other";
     const date = (headers.UTCDate || headers.Date || "").replaceAll(".", "-");
-    const url = [headers.Link, headers.Site].map(value => safeLink(value || "")).find(Boolean) || "";
-    const key = url || JSON.stringify([headers.White,headers.Black,date,headers.UTCTime,chess.history()]);
+    // Site can name the host of an entire tournament. Keep the source link,
+    // but only use a game-specific URL as an identity.
+    const link = safeLink(headers.Link || "");
+    const site = safeLink(headers.Site || "");
+    const gameSite = /^https?:\/\/(?:(?:www\.)?chess\.com\/game\/(?:live|daily)\/\d+|lichess\.org\/[a-z\d]{8,12})(?:[/?#]|$)/i;
+    const url = [link,site].find(value=>value&&new URL(value).pathname!=="/") || "";
+    const identity = [headers.White,headers.Black,date,headers.UTCTime,moves];
+    if(headers.FEN)identity.push(headers.FEN);
+    const key = url && (url===link || gameSite.test(url)) ? url : JSON.stringify(identity);
     const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
     const id = "pgn:" + Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,"0")).join("");
     return {
       id, date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : dateKey(),
-      opponent: (color === "White" ? headers.Black : headers.White) || "Unknown",
+      opponent: (color === "White" ? headers.Black : headers.White)?.replace(/^\?$/,"") || "Unknown",
       opening: headers.Opening || headers.ECOUrl?.split("/").pop()?.replaceAll("-", " ") || "Unclassified",
       color, result, mode: headers.TimeControl || "other", url, pgn: section.trim(), source: "PGN",
     };

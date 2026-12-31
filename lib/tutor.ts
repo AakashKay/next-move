@@ -1,6 +1,7 @@
 import { Chess, type Move, type Square } from "chess.js";
-import { pieceNames } from "./engine";
-import { counts, playerTurns, type Match, type Turn, type RecordCard } from "./twin-match";
+import { mateDefense, openKingDiagonal, pieceNames } from "./engine";
+import { counts, playerTurns, positionKey, score, type Match, type Turn, type RecordCard } from "./twin-match";
+import { exerciseAt } from "./twin-profile";
 
 const goals:Record<string,[string,string,string]>={
   "Recaptures":["Win back material safely","Which pieces can take back? Count what each side could capture next.","Look for a check before taking back. Then count the whole exchange."],
@@ -16,32 +17,39 @@ export const goal=(theme:string)=>goals[theme]??goals.Calculation;
 export function mission(fen:string,theme:string,prior?:string){
   const b=new Chess(fen), side=b.turn(), enemy=side==="w"?"b":"w";
   const [title,question,cue]=goal(theme);
-  const to=prior?.slice(2,4) as Square|undefined;
+  const exercise=exerciseAt(theme,fen);
+  const to=(prior??exercise?.leadIn)?.slice(2,4) as Square|undefined;
   const last=to&&b.get(to);
   const intro=last?"Their "+pieceNames[last.type]+" just moved to "+to+". ":"";
   const own=b.board().flat().filter(p=>p?.color===side);
   const king=own.find(p=>p?.type==="k");
   const attacked=own.filter(p=>p&&p.type!=="p"&&p.type!=="k"&&b.isAttacked(p.square,enemy));
   const target=attacked.find(p=>p&&!b.isAttacked(p.square,side))||attacked[0];
-  if(king&&b.inCheck())return {title:"Get out of check",question:"Your king on "+king.square+" is in check. Can you capture the attacker, block the check or move the king?",cue};
+  if(exercise?.question)return {title:b.inCheck()?"Get out of check":title,question:exercise.question,cue};
+  if(king&&b.inCheck()){
+    const replies=b.moves({verbose:true});
+    const multiple=b.attackers(king.square,enemy).length>1;
+    const escape=multiple?"Two pieces give check. You must move your king. Which square is safe?":
+      replies.length===1?"Only one move gets you out of check. Can you find it?":
+      "Which replies are legal? Compare taking the attacker, blocking and moving your king.";
+    return {title:"Get out of check",question:"Your king on "+king.square+" is in check. "+escape,cue};
+  }
+  const diagonal=theme==="King safety" && openKingDiagonal(b);
+  if(diagonal)return {title,question:"Your f-pawn has moved. If the queen gives check from "+diagonal.to+", how could you block it or give your king on "+diagonal.king+" an escape?",cue};
   if(theme==="Recaptures"){
-    const recent=to??(fen.startsWith("rnbqkbnr/pp2pppp/3p4/8/3pP3/")?"d4":fen.startsWith("rnbqkb1r/ppp2ppp/4pn2/3P4/")?"d5":undefined);
+    const recent=to;
     if(recent&&b.moves({verbose:true}).some(m=>m.to===recent&&m.captured))
       return {title,question:"You can capture on "+recent+". Which piece should take, or is there a stronger move first?",cue};
     if(!target)return {title:"Check the next exchange",question:intro+"There is no obvious way to take back. Which capture could happen next, and who would recapture?",cue};
   }
   if((theme==="Hanging pieces"||theme==="Recaptures")&&target)return {title:"Protect the "+pieceNames[target.type],question:"Your "+pieceNames[target.type]+" on "+target.square+" is attacked. Can you keep it safe or create a stronger threat?",cue};
-  if(theme==="King safety"&&(fen.startsWith("r1bqkbnr/pppp1ppp/2n5/4p2Q/")||fen.startsWith("r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/")))return {title,question:"White’s queen and bishop both aim at f7. How can you stop checkmate there?",cue};
-  if(theme==="Missed tactics"&&fen.startsWith("3r3k/pp4pp/8/4N3/"))return {title,question:"The king on h8 and rook on d8 could be attacked together. Which move forces the king to respond?",cue};
-  if(theme==="Missed tactics"&&fen.startsWith("6k1/pp4pp/8/8/4n3/"))return {title,question:"Can you attack the king on h1 and the rook on d1 with the same move?",cue};
-  if(theme==="Calculation"&&fen.startsWith("r1bqkb1r/ppp2ppp/2n2n2/3Pp1N1/"))return {title,question:"White’s bishop and knight both target f7. Compare taking the pawn on d5 with attacking the bishop. What can White do next?",cue};
   return {title,question:intro+question,cue};
 }
 // A side mistake during a drill can be unrelated to its original theme.
 export function retrySkill(m:Match,t:Turn) {
   if(t.pressure)return m.theme;
   const b=new Chess(t.before);
-  if(b.inCheck())return "King safety";
+  if(b.inCheck()||t.grade?.verdict==="Allows mate")return "King safety";
   const threat=b.board().flat().some(p=>p&&p.color===b.turn()&&"qrbn".includes(p.type)&&b.isAttacked(p.square,b.turn()==="w"?"b":"w"));
   return threat?"Hanging pieces":"Calculation";
 }
@@ -94,8 +102,8 @@ export function explainScore(m:Match) {
   const skipped=moves.length-total-guided-extra;
   const words=(n:number,word:string)=>n+" "+word+(n===1?"":"s");
   const breakdown=[extra&&extra+" for practice",guided&&guided+" with help",skipped&&skipped+" unscored"].filter(Boolean).join(", ");
-  const summary=total?held===total?"You avoided a major error on every key move.":words(total-held,"key move")+" to revisit.":"No key moves were scored.";
-  return {title:total?held+" of "+total+" key "+(total===1?"move":"moves")+" passed":"Practice only",summary,
+  const summary=total?held===total?"You avoided a major error on every scored key move.":words(total-held,"scored key move")+" to revisit.":"No key moves were scored.";
+  return {title:total?score(m):"Practice only",summary,
     detail:words(moves.length,"move")+" played · "+total+" scored"+(breakdown?" · "+breakdown:"")};
 }
 export function whyCounted(m:Match,t:Turn) {
@@ -119,15 +127,64 @@ export function lines(m:Match,t:Turn) {
   const consequence=legal(t.before,[t.uci,...(g.continuation??[])]);
   return {played,suggested,consequence};
 }
-// A later successful attempt on the same board resolves a missed decision.
-// Retries on the same day remain available from the session history.
+// Only explain a concrete defense if both moves are legal on this board.
+// The alternative is a teaching example, independent of the Twin's actual reply.
+export function teachingPoint(turn:Turn) {
+  const grade=turn.grade!;
+  if(grade.held==null)return "";
+  if(grade.repetition)return grade.explanation;
+  const preferred=new Chess(turn.before).move(grade.best);
+  const board=new Chess(preferred.after);
+  if(grade.verdict==="Allows mate" && grade.continuation?.length){
+    const defense=mateDefense(preferred,legal(turn.after,grade.continuation)[0]);
+    if(defense)return defense;
+  }
+  if(exerciseAt("King safety",turn.before) && preferred.color==="b"){
+    const capture=board.moves({verbose:true}).find(m=>m.piece==="q" && m.to==="f7" && m.captured);
+    if(capture){
+      const answer=new Chess(capture.after).moves({verbose:true}).find(m=>m.to==="f7" && m.captured==="q");
+      if(answer)return preferred.san+" defends f7. If White plays "+capture.san+", your "+pieceNames[answer.piece]+" on "+answer.from+" can take the queen with "+answer.san+".";
+    }
+    if(preferred.to==="f6" && board.get("f3")?.type==="q")
+      return preferred.san+" blocks the white queen’s path from f3 to f7. The bishop alone cannot deliver mate there.";
+  }
+  if(preferred.lan==="f3d4" && exerciseAt("Recaptures",turn.before) && board.attackers("d4","w").includes("d1"))
+    return "Nxd4 wins the pawn back. The queen on d1 protects the knight on d4, so you can answer an exchange there.";
+  if(preferred.san.endsWith("#"))return describe(preferred);
+  if(grade.held===false)return "";
+  return grade.best===turn.uci?describe(preferred):"";
+}
+
+export function mateLesson(move?:Move) {
+  if(!move?.san.endsWith("#"))return "";
+  const board=new Chess(move.after);
+  const king=board.board().flat().find(p=>p?.color===board.turn() && p.type==="k");
+  if(!king)return "";
+  const guards=board.attackers(move.to,move.color);
+  if(guards.length && board.attackers(move.to,board.turn()).includes(king.square) && board.attackers(king.square,move.color).includes(move.to)){
+    const guard=board.get(guards[0])!;
+    return "The "+pieceNames[guard.type]+" on "+guards[0]+" protects "+move.to+". The king cannot take the "+pieceNames[move.promotion??move.piece]+" there or escape the check.";
+  }
+  return "The king on "+king.square+" has no safe square, and no legal move can stop the check.";
+}
+// A same-day correction is useful practice. Recall requires a clean decision
+// on a later day, with the corresponding skill and rival.
 export function revisit(cards:RecordCard[],today:number){
-  const seen=new Set<string>();
+  const lastPass=new Map<string,number>();
+  const pending=new Set<string>();
   for(const card of cards)for(const turn of playerTurns(card).reverse()){
-    if(!turn.grade||turn.grade.held===null||turn.grade.guided)continue;
-    const key=turn.before.split(" ").slice(0,4).join(" ");
-    if(seen.has(key))continue;
-    seen.add(key);
-    if(!turn.grade.held&&card.ended<today)return {card,turn};
+    const grade=turn.grade;
+    if(grade?.held==null || (!turn.pressure && (grade.held||grade.guided)))continue;
+    const key=[card.tier,retrySkill(card,turn),positionKey(turn.before)].join("|");
+    if(pending.has(key))continue;
+    if(grade.held&&!grade.guided){
+      if(!lastPass.has(key))lastPass.set(key,card.ended);
+      continue;
+    }
+    pending.add(key);
+    if(card.ended>=today)continue;
+    const tomorrow=new Date(card.ended);
+    tomorrow.setHours(24,0,0,0);
+    if((lastPass.get(key)??0)<tomorrow.getTime())return {card,turn};
   }
 }

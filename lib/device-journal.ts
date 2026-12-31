@@ -1,8 +1,10 @@
 // Only the public feed uses the network. A new tab starts with an empty journal.
 // Saving a journal is opt-in. No username, passphrase or personal notes in URLs.
-import { empty, validHandle, type Dashboard, type Game, type Review, type Goal, type Activity, type Resource, type PuzzleResult } from "./model";
+import { Chess } from "chess.js";
+import { empty, monday, parseDate, validHandle, type Dashboard, type Game, type Review, type Goal, type Activity, type Resource, type PuzzleResult } from "./model";
 import { gameOrder } from "./metrics";
 import type { AutoReport } from "./auto-review";
+import { needsPractice, type PuzzleOutcome } from "./puzzles";
 
 const enc = new TextEncoder();
 type Key = {id:string; key:CryptoKey; rev:number};
@@ -117,8 +119,39 @@ export async function begin(handle:string,manual=false) {
   const games=manual?[]:await publicGames(handle,true);
   return serialize(async()=>{
     if(token!==epoch||state.handle)throw new Error("Session changed.");
-    state={...empty,handle,games:games.sort(gameOrder),synced:manual?0:Date.now()};
+    state={...empty,handle,games:newGames(games).sort(gameOrder),synced:manual?0:Date.now()};
     return state;
+  });
+}
+function newGames(games:Game[]) {
+  const seen = new Set<string>();
+  function add(game:Game) {
+    const keys = [game.id];
+    if(game.url) {
+      const chess = /^https?:\/\/(?:www\.)?chess\.com\/game\/(daily|live)\/(\d+)(?:[/?#]|$)/i.exec(game.url);
+      if(chess)keys.push("chess.com/"+chess[1].toLowerCase()+"/"+chess[2]);
+      else if(game.source!=="PGN")keys.push(game.url);
+    }
+    // Older imports used the tournament's homepage as their game ID.
+    if(game.source==="PGN")keys.push("moves:"+game.pgn.trim().replace(/\r\n?/g,"\n"));
+    const duplicate=keys.some(key=>seen.has(key));
+    for(const key of keys)seen.add(key);
+    return !duplicate;
+  }
+  state.games.forEach(add);
+  return games.filter(add);
+}
+
+// Check against the latest journal after parsing. A concurrent refresh can
+// supply the same game, and a failed storage write must leave the batch intact.
+export function importGames(profile:string, games:Game[]) {
+  return serialize(async()=>{
+    assertHandle(profile);
+    const additions = newGames(games);
+    if(!additions.length)return 0;
+    await commit({...state,games:[...additions,...state.games].sort(gameOrder)});
+    dirty=true;
+    return additions.length;
   });
 }
 export async function syncGames(username:string,manual=false,history=false){
@@ -129,8 +162,7 @@ export async function syncGames(username:string,manual=false,history=false){
   return serialize(async()=>{
     assertHandle(username);
     if(token!==epoch)throw new Error("Session changed.");
-    const seen=new Set(state.games.flatMap(g=>[g.id,g.url].filter(Boolean)));
-    const news=games.filter(g=>{if(seen.has(g.id)||g.url&&seen.has(g.url))return false;seen.add(g.id);if(g.url)seen.add(g.url);return true;});
+    const news=newGames(games);
     await commit({...state,games:[...news,...state.games].sort(gameOrder),synced:Date.now()});
     return {added:news.length,cached:false};
   });
@@ -139,6 +171,16 @@ function updateList<T extends {id:string}>(a:T[],id:string,item:T,remove:boolean
   const rest=a.filter(v=>v.id!==id);return remove?rest:[item,...rest];
 }
 function positions(data:Dashboard){return data.games.flatMap(g=>data.reports[g.id]?.puzzles??[]);}
+function sameMoves(first:string, second:string) {
+  if(first===second)return true;
+  const signature=(pgn:string)=>{
+    const board=new Chess();
+    board.loadPgn(pgn);
+    return JSON.stringify([board.getHeaders().FEN,board.history()]);
+  };
+  try{return signature(first)===signature(second)}
+  catch{return false}
+}
 export function change(profile:string,kind:string,id:string,value:unknown,remove=false){
   return serialize(async()=>{
     assertHandle(profile);
@@ -153,9 +195,21 @@ export function change(profile:string,kind:string,id:string,value:unknown,remove
     }else if(kind==="game"){
       const old=state.games.find(g=>g.id===id),game=value as Game;
       next.games=updateList(state.games,id,game,remove).sort(gameOrder);
-      if(remove||old&&(old.pgn!==game.pgn||old.color!==game.color||old.opponent!==game.opponent)){
+      if(remove||old&&(old.color!==game.color||!sameMoves(old.pgn,game.pgn))){
+        // Puzzle IDs contain a game ID and a ply. A new move at the same ply
+        // must not inherit the old position's solution or its review schedule.
+        next.puzzleResults={...state.puzzleResults};
+        for(const puzzle of state.puzzles)if(puzzle.gameId===id)delete next.puzzleResults[puzzle.id];
         next.reports={...state.reports};delete next.reports[id];
-        next.reviews={...state.reviews};if(remove||next.reviews[id]?.assisted)delete next.reviews[id];
+        next.reviews={...state.reviews};
+        if(remove||next.reviews[id]?.assisted)delete next.reviews[id];
+        else if(next.reviews[id])next.reviews[id]={...next.reviews[id],ply:undefined};
+        next.puzzles=state.puzzles.filter(p=>p.gameId!==id);
+      }else if(old&&state.reports[id]&&(old.opponent!==game.opponent||old.url!==game.url||old.date!==game.date)){
+        const {opponent,url,date}=game;
+        const report=state.reports[id];
+        const puzzles=report.puzzles.map(puzzle=>({...puzzle,opponent,url,date}));
+        next.reports={...state.reports,[id]:{...report,puzzles}};
         next.puzzles=positions(next);
       }
     }else throw new Error("Unknown entry.");
@@ -167,18 +221,24 @@ export function recordEngine(profile:string,game:Game,report:AutoReport,signal:A
     if(signal.aborted)return;
     assertHandle(profile);
     const current=state.games.find(g=>g.id===game.id);
-    if(!current||current.color!==game.color||current.pgn!==game.pgn||current.opponent!==game.opponent)return;
+    if(!current||current.color!==game.color||current.pgn!==game.pgn||current.opponent!==game.opponent||current.date!==game.date||current.url!==game.url)return;
     const next={...state,reports:{...state.reports,[game.id]:report},reviews:{...state.reviews,[game.id]:state.reviews[game.id]??report.review}};
     next.puzzles=positions(next);await commit(next);
+    return true;
   });
 }
-export function attempt(profile:string,id:string,outcome:string,date:string){
+export function attempt(profile:string,id:string,outcome:PuzzleOutcome,date:string){
   return serialize(async()=>{
     assertHandle(profile);
     if(!state.puzzles.some(p=>p.id===id))throw new Error("Puzzle unavailable.");
     const prior=state.puzzleResults[id],clean=outcome==="solved-clean";
+    const weeks={...prior?.weeks};
+    if(prior?.lastSolvedOn)weeks[monday(parseDate(prior.lastSolvedOn))]=true;
+    const week=monday(parseDate(date));
+    weeks[week]=weeks[week]||outcome!=="assisted";
     const progress:PuzzleResult={
-      ...(prior||{id,attemptedOn:date,solvedOn:null,firstTry:clean}),lastClean:clean,
+      ...(prior||{id,attemptedOn:date,solvedOn:null,firstTry:clean}),lastClean:clean,lastAttemptedOn:date,weeks,
+      ...(clean?{reviewStartedOn:needsPractice(prior)?date:prior?.reviewStartedOn||prior?.solvedOn||date}:{}),
       ...(outcome==="assisted"?{}:{solvedOn:prior?.solvedOn||date,lastSolvedOn:date,solves:(prior?.solves||0)+1})
     };
     await commit({...state,puzzleResults:{...state.puzzleResults,[id]:progress}});dirty=true;return progress;

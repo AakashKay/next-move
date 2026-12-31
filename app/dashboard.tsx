@@ -28,12 +28,17 @@ export function patternCounts(games: Game[], data: Dashboard) {
 export function weeklyPuzzleResults(data: Dashboard, week: string) {
   const manual = data.activities.filter(entry => entry.type === "Puzzles" && inWeek(entry.date,week));
   const interactive = Object.values(data.puzzleResults);
-  const played = interactive.filter(entry => inWeek(entry.attemptedOn,week) || (entry.solvedOn && inWeek(entry.solvedOn,week)));
-  const solved = interactive.filter(entry => entry.solvedOn && inWeek(entry.solvedOn,week));
+  // Count each position once per week. Older journals only have first and latest dates.
+  const solved = interactive.filter(entry => entry.weeks?.[week] ||
+    (entry.solvedOn && inWeek(entry.solvedOn,week)) || (entry.lastSolvedOn && inWeek(entry.lastSolvedOn,week)));
+  const played = new Set(solved);
+  for (const entry of interactive) {
+    if (entry.weeks?.[week] !== undefined || inWeek(entry.attemptedOn,week)) played.add(entry);
+  }
   return {
-    attempted: manual.reduce((sum,entry) => sum+entry.attempted,0) + played.length,
+    attempted: manual.reduce((sum,entry) => sum+entry.attempted,0) + played.size,
     solved: manual.reduce((sum,entry) => sum+entry.solved,0) + solved.length,
-    firstTry: manual.reduce((sum,entry) => sum+entry.solved,0) + solved.filter(entry => entry.firstTry).length,
+    firstTry: manual.reduce((sum,entry) => sum+entry.solved,0) + solved.filter(entry => entry.firstTry && inWeek(entry.attemptedOn,week)).length,
     interactiveSolved: solved.length,
   };
 }
@@ -124,11 +129,12 @@ function Focus({data,nav}:{data:Dashboard;nav:(dest:string)=>void}) {
   const due=reviewDue(seen);
   const later=recallDate(seen);
   const cue=needsPractice(seen)?"Try without hints":due?"Recall due":later?"Revisit "+formatDate(later):offset?"Game puzzle":"Today’s focus";
+  const title=due?"Find the move from memory":puzzle.title;
   return <section className="focus-card">
     <div className="focus-copy">
       <div className="focus-tag"><Crosshair size={16}/>{cue}</div>
-      <h2>{puzzle.title}</h2>
-      <p>{puzzle.prompt}</p>
+      <h2>{title}</h2>
+      <p>{due?"What changed on the board? Choose a move and predict the strongest reply.":puzzle.prompt}</p>
       <div className="focus-meta"><i className={side}/>{side} to move <span/> Move {puzzle.fen.split(" ")[5]}</div>
       <div className="focus-source">vs {puzzle.opponent} · {formatDate(puzzle.date)}{puzzle.switched?" · Switched sides":""}</div>
       <div className="focus-controls"><button type="button" className="button focus-cta" onClick={start}>{due?"Try again":seen?"Replay early":"Solve puzzle"}</button>
@@ -136,7 +142,7 @@ function Focus({data,nav}:{data:Dashboard;nav:(dest:string)=>void}) {
         <button type="button" className="round" aria-label="Next drill" onClick={()=>setOffset((offset+1)%deck.length)}><ChevronRight size={17}/></button></>}
       </div>
     </div>
-    <button className="board-launch" type="button" aria-label={"Play "+puzzle.title} onClick={start}><PositionPreview puzzle={puzzle}/></button>
+    <button className="board-launch" type="button" aria-label={"Play "+title} onClick={start}><PositionPreview puzzle={puzzle}/></button>
   </section>;
 }
 
@@ -212,7 +218,7 @@ export function Overview({data,week,syncing,sync,nav,onReview,onGoal,onLog}:{
       {data.games.length?<GameTable games={data.games.slice(0,5)} data={data} onReview={onReview} compact/>:<EmptyState title="Bring in your games" text={"Import the public game history for "+data.handle+" or add a game manually."} action={<button className="button subtle" disabled={syncing} onClick={sync}><RefreshCw className={syncing?"spinning":""} size={16}/>{syncing?"Syncing…":"Sync Chess.com"}</button>}/>}
       {nextGame && <button className="review-hint" type="button" onClick={()=>onReview(nextGame)}><BrainCircuit size={19}/><span>{data.reviews[nextGame.id]?"Explore the turning point":"Analyze your game"} vs <b>{nextGame.opponent}</b></span><ChevronRight size={16}/></button>}
     </Card>
-    <Card title="Training this week" action={link("View plan","practice")} className="weekly">
+    <Card title="Training this week" subtitle="Saved personal reviews, distinct puzzles solved and logged minutes" action={link("View plan","practice")} className="weekly">
       <div className="week-totals">
         {[[BookOpen,data.games.filter(g=>data.reviews[g.id] && !data.reviews[g.id].assisted && inWeek(data.reviews[g.id].reviewedOn || g.date,week)).length,"Reviews","games"],[Puzzle,puzzles.solved,"Puzzles","puzzles"],[Clock3,minutes,"Minutes","practice"]].map(([Icon,n,label,dest])=>{
           const Glyph=Icon as typeof Clock3;
@@ -220,7 +226,7 @@ export function Overview({data,week,syncing,sync,nav,onReview,onGoal,onLog}:{
         })}
       </div>
       {revisits.length>0&&<button type="button" className="recall-result" onClick={()=>nav("practice")}>
-        <RefreshCw size={18}/><span><b>Recall across days · {recovered} of {revisits.length}</b><br/>Puzzles you missed or got help with, then solved unaided on a later day. Only your latest try counts.</span>
+        <RefreshCw size={18}/><span><b>All-time recall · {recovered} of {revisits.length}</b><br/>After a first miss or hint, how many did you solve unaided on a later day? This uses your latest attempt.</span>
       </button>}
       <div className="week-sub"><h3>Weekly goals</h3><button className="icon-button" type="button" aria-label="Add weekly goal" onClick={onGoal}><Plus size={18}/></button></div>
       {goals.length?<div className="goals-preview">{goals.slice(0,3).map(goal=>{

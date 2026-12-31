@@ -13,10 +13,9 @@ import { download, EmptyState, Field, Modal, parsePgn } from "./ui";
 
 import { RefreshButton, RefreshStatus, useRefresh } from "./refresh";
 import { AutoQueue, NewLesson } from "./auto-queue";
-import type { AutoReport } from "../lib/auto-review";
 import { Mentor } from "./mentor";
 import { Welcome, SessionControl } from "./guest";
-import { snapshot, syncGames, isLockedOnDisk, change, attempt, unsaved } from "../lib/device-journal";
+import { snapshot, syncGames, importGames, isLockedOnDisk, change, attempt, unsaved } from "../lib/device-journal";
 import { Swords } from "lucide-react";
 import { StudyGuide } from "./study-guide";
 import { TwinRoom, TwinInvite } from "./twin";
@@ -86,24 +85,9 @@ export default function Journal() {
   const autoTried = useRef("");
   const weekStart = view==="overview" ? monday() : week || monday();
 
-  const saved = useCallback((handle:string,id:string,report:AutoReport)=>{
-    setData(current=>{
-      if(current.handle!==handle||current.reports[id]||!current.games.some(g=>g.id===id))return current;
-      const reports={...current.reports,[id]:report};
-      const puzzles=[...current.games.flatMap(g=>reports[g.id]?.puzzles||[]),...current.puzzles.filter(p=>!p.id.startsWith("auto-"))];
-      return {...current,reports,puzzles,reviews:{...current.reviews,[id]:current.reviews[id]||report.review}};
-    });
-  },[]);
   const load = useCallback(async () => {
     const journal = snapshot();
-    setData(current => {
-      if(current.handle!==journal.handle)return journal;
-      const puzzleResults = {...current.puzzleResults,...journal.puzzleResults};
-      for (const result of Object.values(current.puzzleResults)) {
-        if (result.solvedOn && !puzzleResults[result.id]?.solvedOn) puzzleResults[result.id] = result;
-      }
-      return {...journal,puzzleResults};
-    });
+    setData(journal);
     setLoadError("");
     return journal;
   }, []);
@@ -141,8 +125,9 @@ export default function Journal() {
   },[load]);
 
   useEffect(() => {
-    if (ready && view==="puzzles" && !puzzleId && data.puzzles.length) {
-      window.location.replace("#puzzles/"+nextPuzzle(data.puzzleResults,undefined,data.puzzles)?.id||"");
+    if (ready && view==="puzzles" && data.puzzles.length && !data.puzzles.some(p=>p.id===puzzleId)) {
+      const next=nextPuzzle(data.puzzleResults,undefined,data.puzzles);
+      if(next)window.location.replace("#puzzles/"+next.id);
     }
   },[ready,view,puzzleId,data.puzzleResults,data.puzzles]);
   useEffect(() => {
@@ -180,22 +165,17 @@ export default function Journal() {
     setNotice(remove ? "Entry deleted." : "Saved to your journal.");
   };
   async function recordPuzzle(id: string, outcome: PuzzleOutcome) {
-    const progress=await attempt(data.handle,id,outcome,dateKey());
-    setData(current => current.handle===data.handle?({...current,puzzleResults:{...current.puzzleResults,[id]:progress}}):current);
+    await attempt(data.handle,id,outcome,dateKey());
+    await load();
   }
   async function importPgn(text: string, color: string) {
     const games = await parsePgn(text,data.handle,color);
-    const keys = new Set(data.games.flatMap(g => g.url ? [g.id,g.url] : [g.id]));
-    let added = 0;
-    for (const game of games) {
-      if (keys.has(game.id) || (game.url && keys.has(game.url))) continue;
-      await change(data.handle,"game",game.id,game);
-      keys.add(game.id); if (game.url) keys.add(game.url);
-      added++;
-    }
+    const added = await importGames(data.handle,games);
     await load();
     setDialog(null);
-    setNotice(added ? added + " PGN games imported." : "These games are already in your journal.");
+    const skipped = games.length-added;
+    const summary = added+" PGN "+(added===1?"game":"games")+" imported.";
+    setNotice(skipped ? summary+" "+skipped+" duplicate"+(skipped===1?"":"s")+" skipped." : summary);
   }
   function start(profile:Dashboard,manual:boolean){
     setData(profile);secure(isLockedOnDisk());
@@ -238,7 +218,8 @@ export default function Journal() {
 
   const selectedPuzzle=data.puzzles.find(p=>p.id===puzzleId) || nextPuzzle(data.puzzleResults,undefined,data.puzzles);
   const retryCount=data.puzzles.filter(p=>reviewDue(data.puzzleResults[p.id])).length;
-  const linkedGame=selectedPuzzle && data.games.find(g=>g.id===selectedPuzzle.gameId || (!!g.url&&g.url===selectedPuzzle.url));
+  // The PGN Site tag can identify a tournament shared by many games.
+  const linkedGame=selectedPuzzle && data.games.find(g=>g.id===selectedPuzzle.gameId);
   const profile=data.games[0]?.pgn?.match(data.games[0].color==="White"?/^\[White "([^"]+)"\]/m:/^\[Black "([^"]+)"\]/m)?.[1];
   const display=profile?.toLowerCase()===data.handle?profile:data.handle||"Connect account";
   function menu(keys:string[]) {
@@ -275,7 +256,7 @@ export default function Journal() {
           {view==="overview" && <button aria-label="Log practice" title="Log practice" className="button primary quick-log" onClick={()=>setDialog({type:"activity"})}><Plus size={18}/><span>Log practice</span></button>}
         </div>
       </div>
-      <AutoQueue data={data} key={data.handle} saved={saved} busy={reviewBusy} refreshAttempt={refreshAttempt} open={()=>nav("games")}/>
+      <AutoQueue data={data} key={data.handle} saved={load} busy={reviewBusy} refreshAttempt={refreshAttempt} open={game=>setDialog({type:"game",game})}/>
       <div className="content" key={data.handle}>
         <RefreshStatus receipt={receipt} data={data} dismiss={dismiss} run={sync} nav={nav} openImport={()=>setDialog({type:"import"})} blocked={reviewBusy}/>
         {ready && !loadError && (twinOpen || view==="sparring") && <div hidden={view!=="sparring"}>

@@ -19,8 +19,15 @@ type Outcome = "Win"|"Loss"|"Draw"|"Complete"|"Stopped";
 export type Result = { outcome:Outcome; detail:string };
 export type RecordCard = Match & Result & {ended:number};
 export const position = (m:Match)=>m.turns.at(-1)?.after || m.fen;
+// Ignore the clocks, but keep the side to move, castling and en passant rights.
+export const positionKey = (fen:string)=>fen.split(" ").slice(0,4).join(" ");
+export function appearances(m:Match,fen:string) {
+  const key=positionKey(fen);
+  return [m.fen,...m.turns.map(t=>t.after)].filter(f=>positionKey(f)===key).length;
+}
 export const playerTurns = (m:Match)=>m.turns.filter(t=>t.grade);
-export const pressures = (m:Match)=>playerTurns(m).filter(t=>t.pressure && !t.grade?.guided && t.grade?.held!=null);
+export const scored = (turn:Turn)=>turn.pressure && !turn.grade?.guided && turn.grade?.held!=null;
+export const pressures = (m:Match)=>m.turns.filter(scored);
 export const counts = (m:Match)=>{
   const tests=pressures(m);
   return {held:tests.filter(t=>t.grade?.held).length,total:tests.length};
@@ -41,9 +48,7 @@ export function playTurn(m:Match,uci:string,pressure:boolean,reason:string,grade
 export function conclusion(m:Match):Result|undefined {
   const b=new Chess(position(m));
   if(b.isCheckmate())return {outcome:b.turn()===m.color?"Loss":"Win",detail:"Checkmate"};
-  // Only the first four fields determine repetition. chess.js suppresses unavailable en passant.
-  const key=(fen:string)=>fen.split(" ").slice(0,4).join(" ");
-  const repeated=[m.fen,...m.turns.map(t=>t.after)].filter(f=>key(f)===key(b.fen())).length>=3;
+  const repeated=appearances(m,b.fen())>=3;
   if(repeated||b.isDraw())return {outcome:"Draw",detail:repeated?"Threefold repetition":b.isStalemate()?"Stalemate":b.isInsufficientMaterial()?"Insufficient material":"Fifty-move rule"};
   if(m.mode==="round" && playerTurns(m).length>=roundLength)return {outcome:"Complete",detail:"Five moves played"};
 }
@@ -59,13 +64,29 @@ export function finish(m:Match,r:Result,elapsed:number):Activity {
 export function timeline(activities:Activity[]) {
   return activities.flatMap(a=>a.sparring?[a.sparring]:[]).sort((a,b)=>b.ended-a.ended);
 }
-export function progress(matches:RecordCard[],tier:Tier,theme:string) {
+export function progress(matches:RecordCard[],tier:Tier,theme:string,mode:Mode) {
   const games=matches.filter(m=>m.tier===tier && m.mode==="game");
   const totals=(outcome:Outcome)=>games.filter(m=>m.outcome===outcome).length;
-  const tests=matches.filter(m=>m.tier===tier&&m.theme===theme).flatMap(m=>pressures(m).reverse());
-  const n=Math.min(5,Math.floor(tests.length/2));
-  const held=(turns:Turn[])=>turns.filter(t=>t.grade!.held).length;
-  return {wins:totals("Win"),losses:totals("Loss"),draws:totals("Draw"),count:tests.length,
-    all:held(tests), n, first:n?held(tests.slice(-n)):0,recent:held(tests.slice(0,n))};
+  // A board seen with help, in another mode or at another level is familiar
+  // even if the player has never received a score on it. History is newest first.
+  const seen=new Set<string>();
+  const fresh:Turn[]=[], repeats:Turn[]=[];
+  for(const match of [...matches].reverse()){
+    for(const turn of playerTurns(match)){
+      const key=positionKey(turn.before);
+      const known=seen.has(key);
+      seen.add(key);
+      if(match.tier!==tier || match.theme!==theme || match.mode!==mode || !scored(turn))continue;
+      if(known)repeats.push(turn);
+      else fresh.push(turn);
+    }
+  }
+  const n=Math.min(5,Math.floor(fresh.length/2));
+  const passed=(turns:Turn[])=>turns.filter(t=>t.grade!.held).length;
+  return {
+    wins:totals("Win"),losses:totals("Loss"),draws:totals("Draw"),
+    fresh:fresh.length, freshPassed:passed(fresh), repeats:repeats.length, repeatPassed:passed(repeats),
+    n, first:passed(fresh.slice(0,n)), recent:n?passed(fresh.slice(-n)):0
+  };
 }
 export const initialFen = DEFAULT_POSITION;

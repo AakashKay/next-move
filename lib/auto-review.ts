@@ -1,7 +1,7 @@
 import { Chess, type Move } from "chess.js";
-import { advantage, finalEvaluation, labelOf, moveKey, pieceNames, variation, type Evaluation } from "./engine";
+import { advantage, finalEvaluation, labelOf, mateDefense, moveKey, pieceNames, variation, type Evaluation } from "./engine";
 import type { Game, Review } from "./model";
-import type { GamePuzzle, PuzzleStep } from "./puzzles";
+import { mateInTwoReply, type GamePuzzle, type PuzzleStep } from "./puzzles";
 
 export interface AutoReport {
   review: Review;
@@ -250,6 +250,8 @@ function alternative(h: Moment) {
   const [best] = h.best;
   const explanation = describe(best);
   if (best.san.endsWith("#")) return labelOf(best) + " covers every escape.";
+  const defense = mateDefense(best,h.response[0]);
+  if (defense) return defense;
   const what = explanation ? labelOf(best) + " " + explanation + ". " : "";
   return what + (h.best.length > 1 ? "One line is " + lineText(h.best,5) + "." : what ? "" : "Consider " + labelOf(best) + ".");
 }
@@ -299,16 +301,6 @@ function report(moves: Move[], moments: Moment[], puzzles: GamePuzzle[], color: 
   }};
 }
 
-// Verify short mating patterns on the board. Every defense must allow mate.
-function forcesMateInTwo(move: Move) {
-  const board = new Chess(move.after);
-  const defenses = board.moves({verbose:true});
-  return defenses.length > 0 && defenses.every(defense => {
-    const position = new Chess(defense.after);
-    return !position.isDraw() && position.moves().some(san=>san.endsWith("#"));
-  });
-}
-
 function solutions(h: Moment, board: Chess): Move[] {
   const [best] = h.best;
   if (best.san.endsWith("#")) {
@@ -316,16 +308,15 @@ function solutions(h: Moment, board: Chess): Move[] {
     return [best,...mates.filter(m=>m.san!==best.san)];
   }
   const [a,b,c] = h.lines;
-  // A single legal evasion can be verified exhaustively without a second PV.
-  if (!b && board.inCheck() && board.moves().length===1) return [best];
-  if (!b || a.depth < 8 || board.isDraw()) return [];
   const cp = (line:Evaluation) => side(best)*line.cp;
+  // Check the entire defense tree, even when the first move is forced.
   if (a.mate === 2 && cp(a)>0) {
     const mating = h.lines.filter(line=>line.mate===2 && cp(line)>0);
-    if (mating.length===3) return [];
     const choices = mating.map(line=>variation(best.before,line)[0]);
-    return choices.every(move=>move && forcesMateInTwo(move)) ? choices : [];
+    return choices.every(move=>move && mateInTwoReply(move).step) ? choices : [];
   }
+  if (!b && board.inCheck() && board.moves().length===1) return [best];
+  if (!b || a.depth < 8 || board.isDraw()) return [];
   if (cp(a) < -125) return [];
   const clear = (top:Evaluation, next:Evaluation) => {
     if (cp(next) >= 250) return false;
@@ -353,7 +344,7 @@ function drill(h: Moment, accepted: Move[]) {
   };
   if (h.lines[0].mate === 2 && h.lines[0].cp*side(best)>0) return {
     title:"Set up checkmate", theme:"Mate in two",
-    prompt:"Find the first move that forces mate on your next turn.", hint:allCheck ? "Start with a check and test every possible defense." : hint,
+    prompt:"Force checkmate in two moves. After the opponent replies, play the checkmate.", hint:allCheck ? "Start with a check and test every possible defense." : hint,
   };
   if (h.lines.length===1) return {
     title:"Find the only defense", theme:"King safety",
