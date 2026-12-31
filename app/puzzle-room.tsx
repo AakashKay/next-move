@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Chess, type Move, type Square } from "chess.js";
-import { ArrowRight, ArrowUpDown, Check, CheckCircle2, ChevronRight, Circle, Eye, Lightbulb, ListFilter, RotateCcw, Target } from "lucide-react";
+import { ArrowUpDown, Check, CheckCircle2, ChevronRight, Circle, Eye, Lightbulb, ListFilter, RotateCcw, Target } from "lucide-react";
 import { type PuzzleResult, formatDate } from "../lib/model";
-import { type GamePuzzle, type PuzzleOutcome, type PuzzleStep, needsPractice, nextPuzzle } from "../lib/puzzles";
+import { type GamePuzzle, type PuzzleOutcome, type PuzzleStep, needsPractice, nextPuzzle, recallDate, reviewDue } from "../lib/puzzles";
 import { EmptyState, GameLink } from "./ui";
 import { BoardPieces, moveMs, useBoardDrag } from "./board-motion";
 import { Piece } from "./piece";
@@ -80,6 +80,46 @@ function explain(position: Chess, move: Move, puzzle: GamePuzzle, steps: PuzzleS
     : fail(move.san+" doesn’t give the knight check. Look for a square that attacks the king and rook together.");
 }
 
+// Use legal moves from this exact position. A possible reply is not a claim
+// about the best continuation and has no effect on the saved puzzle score.
+function ReplyCheck({move,preview,view}:{move:Move;preview:(reply:Move)=>void;view?:Move}) {
+  const [guess,setGuess]=useState<boolean>();
+  if(view)return null;
+  const board=new Chess(move.after);
+  const side=board.turn()==="w"?"White":"Black";
+  if(board.isCheckmate()){
+    const king=board.findPiece({type:"k",color:board.turn()})[0];
+    const adjacent=board.board().flat().filter(p=>p?.color===board.turn() && p.type!=="k" &&
+      Math.abs(p.square.charCodeAt(0)-king.charCodeAt(0))<=1 && Math.abs(+p.square[1]-Number(king[1]))<=1).map(p=>p!.square);
+    const checkers=board.attackers(king,move.color).map(s=>pieceNames[board.get(s)!.type]+" on "+s);
+    return <details className="drill-reply"><summary>Why is this mate?</summary>
+      <p>The {checkers.join(" and the ")} {checkers.length===1?"checks":"check"} the king on {king}.
+      {adjacent.length?" Its own pieces block "+adjacent.join(", ")+".":""} Every other escape is covered. No capture or block can stop the check.</p>
+    </details>;
+  }
+  if(board.isGameOver())return null;
+  const replies=board.moves({verbose:true});
+  const capture=replies.find(m=>m.captured && (m.isEnPassant()?m.to[0]+m.from[1]:m.to)===move.to);
+  const piece=pieceNames[move.promotion??move.piece];
+  const kingMove=move.piece==="k";
+  const answer=kingMove ? replies.find(m=>/[+#]$/.test(m.san)) : capture;
+  const yes=!!answer;
+  return <div className="drill-reply">
+    <b>Read the reply</b>
+    <p>{kingMove?"Can "+side+" give check immediately?":"Can "+side+" legally take your "+piece+" on "+move.to+" right away?"}</p>
+    {guess===undefined ? <div className="drill-line">
+      <button type="button" onClick={()=>setGuess(true)}>Yes</button>
+      <button type="button" onClick={()=>setGuess(false)}>No</button>
+    </div> : <div role="status">
+      <p><b>{guess===yes?"Exactly.":"Look again."}</b> {answer ?
+        side+" can play "+answer.san+" with the "+pieceNames[answer.piece]+" from "+answer.from+(answer.isEnPassant()?" (en passant)":"")+". "+(kingMove?"Which reply gets your king out of check?":"What would you play next?") :
+        kingMove?"None of the legal replies gives check." :
+        board.inCheck()?"No capture of that piece gets the king out of check.":board.isAttacked(move.to,board.turn())?"It is attacked, but a capture would leave the king in check.":"No opposing piece attacks that square."}</p>
+      {answer && <button type="button" className="text-button" onClick={()=>preview(answer)}><Eye size={15}/>See {labelMove(answer)}</button>}
+    </div>}
+  </div>;
+}
+
 export function PuzzleRoom({id,pack,results,open,record,review}: {
   id:string; pack:GamePuzzle[]; results:Record<string,PuzzleResult>; open:(id:string)=>void; record:Recorder; review?:Review;
 }) {
@@ -92,13 +132,13 @@ export function PuzzleRoom({id,pack,results,open,record,review}: {
   const library = source==="generated" ? generated : source==="curated" ? curated : pack;
   const solved = library.filter(p=>results[p.id]?.solvedOn);
   const packs:Record<string, GamePuzzle[]> = {
-    All:library, Review:library.filter(p=>needsPractice(results[p.id])), Unseen:library.filter(p=>!results[p.id]), Solved:solved,
+    All:library, Review:library.filter(p=>reviewDue(results[p.id])), Unseen:library.filter(p=>!results[p.id]), Solved:solved,
   };
   const available = packs[filter].some(p=>p.id!==puzzle.id) ? packs[filter] : library.some(p=>p.id!==puzzle.id) ? library : pack;
   const next = nextPuzzle(results,puzzle.id,available);
   return <div className="training-room">
     <PuzzleBoard key={puzzle.id} pack={pack} puzzle={puzzle} previous={results[puzzle.id]} record={record} review={review}
-      next={()=>open(next.id)} nextTitle={next.title}/>
+      next={()=>open(next.id)}/>
     <section className="panel drill-pack" aria-label="Puzzle library">
       <header>
         <div><h2>Your game positions</h2>
@@ -117,19 +157,20 @@ export function PuzzleRoom({id,pack,results,open,record,review}: {
           </div>
         </div>
       </header>
-      {filter==="Review" && <p className="drill-note">Replay these positions without hints or mistakes to clear them from review. Your first attempt stays on record.</p>}
+      {filter==="Review" && <p className="drill-note">Missed a move or used a hint? Try again without help. Clean solves return after a day, then at longer intervals so you can test your memory.</p>}
       {!packs[filter].length && <p className="drill-empty"><ListFilter size={16}/>{!library.length ?
         source==="generated" ? "New positions will appear as your games are analyzed." : "No curated positions are available." :
-        filter==="Unseen" ? "You’ve tried every position." : filter==="Solved" ? "Your completed positions will appear here." : "You’re caught up. Misses and assisted solves will appear here."}</p>}
+        filter==="Unseen" ? "You’ve tried every position." : filter==="Solved" ? "Your completed positions will appear here." : "You’re caught up. Misses and scheduled reviews will appear here."}</p>}
       <ol className="drill-grid">
         {packs[filter].map(entry=>{
           const r = results[entry.id];
-          const pending = needsPractice(r);
+          const pending = reviewDue(r);
+          const recall = pending && r.solvedOn;
           const Icon = pending ? RotateCcw : r?.solvedOn ? CheckCircle2 : Circle;
           return <li key={entry.id}><button type="button" className="puzzle-choice" aria-current={entry===puzzle ? "true" : undefined} onClick={()=>open(entry.id)}>
             <Icon className={pending ? "drill-retry" : r?.solvedOn ? "drill-tick" : "drill-new"} size={17}
               aria-label={pending ? "Review" : r?.solvedOn ? "Solved" : "Unseen"}/>
-            <span><strong>{entry.title}</strong><small>{entry.theme} · {entry.opponent}</small></span>
+            <span><strong>{recall ? needsPractice(r) ? "Try without hints" : "Recall due" : entry.title}</strong><small>{recall ? formatDate(entry.date) : entry.theme} · {entry.opponent}</small></span>
             <ChevronRight size={15} aria-hidden="true"/>
           </button></li>;
         })}
@@ -138,9 +179,12 @@ export function PuzzleRoom({id,pack,results,open,record,review}: {
   </div>;
 }
 
-function PuzzleBoard({puzzle,pack,previous,record,next,nextTitle,review}: {
-  puzzle:GamePuzzle; pack:GamePuzzle[]; previous?:PuzzleResult; record:Recorder; next:()=>void; nextTitle:string; review?:Review;
+function PuzzleBoard({puzzle,pack,previous,record,next,review}: {
+  puzzle:GamePuzzle; pack:GamePuzzle[]; previous?:PuzzleResult; record:Recorder; next:()=>void; review?:Review;
 }) {
+  const [recall,setRecall]=useState(!!previous?.solvedOn && reviewDue(previous));
+  const [guided,setGuided]=useState(false);
+  const due=recallDate(previous);
   const [steps,setSteps] = useState(puzzle.steps);
   const [selected,setSelected] = useState<Square>();
   const [focusIndex,setFocusIndex] = useState(0);
@@ -170,9 +214,11 @@ function PuzzleBoard({puzzle,pack,previous,record,next,nextTitle,review}: {
   const [saving,setSaving] = useState(false);
   const saveQueue = useRef(Promise.resolve());
   const squareButtons = useRef<(HTMLButtonElement|null)[]>([]);
+  const hideGoal=recall && !guided && !solved && !moves.length;
   const viewing = view ? moves.indexOf(view) : -1;
   const history = pending ? [...moves,pending.move] :
     !view ? moves : viewing>=0 ? moves.slice(0,viewing+1) :
+    solved && view.before===moves.at(-1)?.after ? [...moves,view] :
     view===miss?.reply && miss.move ? [...moves,miss.move,view] :
     view===miss?.move ? [...moves,view] : [view];
   const last = history.at(-1);
@@ -207,6 +253,8 @@ function PuzzleBoard({puzzle,pack,previous,record,next,nextTitle,review}: {
     save("assisted");
   }
   function restart() {
+    setRecall(solved || recall || !!previous?.solvedOn || assisted);
+    setGuided(false);
     setPending(undefined);
     setSteps(puzzle.steps);
     setSelected(undefined);
@@ -230,6 +278,7 @@ function PuzzleBoard({puzzle,pack,previous,record,next,nextTitle,review}: {
     setPromotion(undefined);
     if (!correct) {
       markAssisted();
+      setGuided(true);
       setMiss(explain(position,move,puzzle,steps));
       if (duration) setPending({move,delay:duration+105});
       return;
@@ -284,12 +333,13 @@ function PuzzleBoard({puzzle,pack,previous,record,next,nextTitle,review}: {
     squareButtons.current[row*8+col]?.focus();
   }
 
-  return <section className="panel drill-stage" aria-label={puzzle.title}>
+  return <section className="panel drill-stage" aria-label={hideGoal?"Recall practice":puzzle.title}>
     <header className="drill-heading">
-      <div className="drill-kicker"><span><Target size={15}/>{puzzle.theme}</span><span>{String(pack.indexOf(puzzle)+1).padStart(2,"0")} / {pack.length}</span></div>
-      <h2>{puzzle.title}</h2>
+      <div className="drill-kicker"><span><Target size={15}/>{hideGoal?"Recall practice":puzzle.theme}</span><span>{String(pack.indexOf(puzzle)+1).padStart(2,"0")} / {pack.length}</span></div>
+      <h2>{hideGoal?"Spot the idea again":puzzle.title}</h2>
       <p>vs {puzzle.opponent} · {formatDate(puzzle.date)} · {puzzle.id.startsWith("auto-") ? "Generated" : "Curated"}{puzzle.switched ? " · Switched sides" : ""}</p>
-      <div className="drill-question">{message || puzzle.prompt}</div>
+      <div className="drill-question">{solved?"What changed after your move?" : hideGoal ?
+        "Recall the move you practiced. What could your opponent do next?" : message || puzzle.prompt}</div>
     </header>
     <div className="drill-board-area">
       <div className="drill-board-tools">
@@ -343,7 +393,7 @@ function PuzzleBoard({puzzle,pack,previous,record,next,nextTitle,review}: {
       {moves.length>0 && <div className="drill-line" aria-label="Moves in the training line">{moves.map((m,i)=>
         <button type="button" disabled={!!pending} key={i} aria-pressed={last===m} onClick={()=>{setSelected(undefined);setView(m===last || i===moves.length-1 ? undefined : m);}}>{labelMove(m)}</button>)}</div>}
       <div className="drill-feedback" aria-live="polite">
-        {!solved && !miss && !clue && !moves.length && <p className="drill-help">Select a piece, then a highlighted square. You can also drag to move.</p>}
+        {!solved && !miss && !clue && !moves.length && <p className="drill-help">{hideGoal?"Try from memory. Showing the goal counts as help.":"Predict their best reply and explain why your move works. Drag a piece or tap it, then tap its destination."}</p>}
         {miss && <div className="drill-wrong">
           <p>{miss.text}</p>
           {miss.move && <div className="drill-line">{[miss.move,miss.reply].map(m=>m && <button type="button" key={m.lan} disabled={!!pending}
@@ -357,23 +407,24 @@ function PuzzleBoard({puzzle,pack,previous,record,next,nextTitle,review}: {
             <Eye size={14}/>{view ? "Back to solution" : "In the game · "+puzzle.played}
           </button>
         </div>}
+        {solved && <ReplyCheck move={moves.at(-1)!} preview={setView} view={view}/>}
         {saveError && <p role="alert" className="drill-wrong">Progress could not be saved. <button type="button" className="text-button" onClick={()=>save(saveError)}>Retry save</button></p>}
         {solved && saving && <p className="drill-help">Saving progress…</p>}
       </div>
       <div className="drill-actions">
         {solved ? <>
-          {pack.length>1 && <button type="button" className="button primary" title={nextTitle} disabled={saving} onClick={next}>Next puzzle <ArrowRight size={16}/></button>}
+          {pack.length>1 && <button type="button" className="button primary" title="Another position" disabled={saving} onClick={next}>Next puzzle</button>}
           <button type="button" className="button subtle" onClick={restart}><RotateCcw size={15}/>{assisted ? "Try unaided" : "Replay"}</button>
         </> : view ? <button type="button" className="button primary" onClick={()=>setView(undefined)}>Back to puzzle</button> : <>
-          <button type="button" className="button primary" onClick={()=>{markAssisted();setHint(h=>h+1);setMiss(undefined);}} disabled={hint>=3 || !!promotion || !!pending}>
-            <Lightbulb size={16}/>{["Show hint","Show piece","Reveal move","Move shown"][hint]}
+          <button type="button" className="button primary" onClick={()=>{markAssisted();if(hideGoal)setGuided(true);else setHint(h=>h+1);setMiss(undefined);}} disabled={hint>=3 || !!promotion || !!pending}>
+            <Lightbulb size={16}/>{hideGoal?"Show goal":["Show hint","Show piece","Reveal move","Move shown"][hint]}
           </button>
-          {pack.length>1 && <button type="button" className="button subtle" title={nextTitle} onClick={next}>Skip <ChevronRight size={16}/></button>}
+          {pack.length>1 && <button type="button" className="button subtle" title="Another position" onClick={next}>Skip <ChevronRight size={16}/></button>}
         </>}
       </div>
       <footer>
-        {review ? <button type="button" className="text-button" onClick={()=>review(puzzle.gameId)}>Review game <ArrowRight size={14}/></button> : <GameLink url={puzzle.url}/>}
-        {previous?.solvedOn ? <span>{previous.solves ?? 1}× solved · {needsPractice(previous) ? "Review" : previous.firstTry ? "First try" : "Practiced"}</span> :
+        {review ? <button type="button" className="text-button" onClick={()=>review(puzzle.gameId)}>Review game</button> : <GameLink url={puzzle.url}/>}
+        {previous?.solvedOn ? <span>{previous.solves ?? 1}× solved · {needsPractice(previous) ? "Retry without hints" : reviewDue(previous) ? "Recall due" : due ? "Review "+formatDate(due) : "Practiced"}</span> :
           previous ? <span>In review</span> : <span>Hints count as help</span>}
       </footer>
     </div>

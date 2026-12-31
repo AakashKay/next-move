@@ -13,21 +13,21 @@ export type Mode = "round" | "game";
 export type Turn = {uci:string; san:string; before:string; after:string; grade?:Grade; pressure:boolean; reason:string};
 export type Match = {
   id:string; started:number; tier:Tier; mode:Mode; color:Color; theme:string; cue:string;
-  fen:string; source:string; original?:string; turns:Turn[];
+  fen:string; source:string; original?:string; leadIn?:string; turns:Turn[];
 };
 type Outcome = "Win"|"Loss"|"Draw"|"Complete"|"Stopped";
 export type Result = { outcome:Outcome; detail:string };
 export type RecordCard = Match & Result & {ended:number};
 export const position = (m:Match)=>m.turns.at(-1)?.after || m.fen;
 export const playerTurns = (m:Match)=>m.turns.filter(t=>t.grade);
-export const pressures = (m:Match)=>playerTurns(m).filter(t=>t.pressure && t.grade?.held!=null);
+export const pressures = (m:Match)=>playerTurns(m).filter(t=>t.pressure && !t.grade?.guided && t.grade?.held!=null);
 export const counts = (m:Match)=>{
   const tests=pressures(m);
   return {held:tests.filter(t=>t.grade?.held).length,total:tests.length};
 };
 export const score = (m:Match)=>{
   const {held,total}=counts(m);
-  return total ? held+"/"+total+" held" : "No scored tests";
+  return total ? held+" of "+total+" key "+(total===1?"move":"moves")+" passed" : "No scored key moves";
 };
 export const decisionLabel = (turn:Turn)=>turn.before.split(" ")[5]+(turn.before.split(" ")[1]==="w"?". ":"… ")+turn.san;
 export const colorName = (color:Color)=>color==="w"?"White":"Black";
@@ -49,8 +49,8 @@ export function conclusion(m:Match):Result|undefined {
 }
 export function finish(m:Match,r:Result,elapsed:number):Activity {
   const ended=Date.now();
-  const missed=playerTurns(m).find(t=>t.pressure&&t.grade?.held===false)??playerTurns(m).find(t=>t.grade?.held===false);
-  const focus=missed?"Revisit "+decisionLabel(missed)+". Compare "+missed.grade?.bestSan+" before you play.":m.cue;
+  const missed=pressures(m).find(t=>t.grade?.held===false)??playerTurns(m).find(t=>!t.grade?.guided&&t.grade?.held===false);
+  const focus=missed?"Revisit "+decisionLabel(missed)+". Predict the reply, then try the position again without help.":m.cue;
   return {id:m.id,date:dateKey(),type:"Drill",drill:"sparring",title:"Sparring Twin · "+tiers[m.tier].name+" · "+r.outcome,
     minutes:Math.max(1,Math.min(1440,Math.round(elapsed/60000))), solved:0, attempted:0, theme:m.theme,resource:"",
     notes:[m.source, r.detail, score(m), missed?.grade?.explanation].filter(Boolean).join(" · "),next:focus,

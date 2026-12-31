@@ -8,7 +8,7 @@ import { ActivityForm, GameForm, GoalForm, ImportForm, ResourceForm, ReviewForm,
 import { Insights } from "./insights";
 import { PracticePlan, SessionFeedback, StudyEvidence } from "./plan";
 import { PuzzleRoom } from "./puzzle-room";
-import { nextPuzzle, needsPractice, type PuzzleOutcome } from "../lib/puzzles";
+import { nextPuzzle, reviewDue, type PuzzleOutcome } from "../lib/puzzles";
 import { download, EmptyState, Field, Modal, parsePgn } from "./ui";
 
 import { RefreshButton, RefreshStatus, useRefresh } from "./refresh";
@@ -18,6 +18,7 @@ import { Mentor } from "./mentor";
 import { Welcome, SessionControl } from "./guest";
 import { snapshot, syncGames, isLockedOnDisk, change, attempt, unsaved } from "../lib/device-journal";
 import { Swords } from "lucide-react";
+import { StudyGuide } from "./study-guide";
 import { TwinRoom, TwinInvite } from "./twin";
 import { score } from "../lib/twin-match";
 import { MotionSettings } from "./motion-settings";
@@ -57,6 +58,7 @@ export default function Journal() {
   const [ready,setReady] = useState(false);
   const [loadError,setLoadError] = useState("");
   const [view,setView] = useState("overview");
+  const [drill,setDrill]=useState("");
   const [twinOpen,setTwinOpen]=useState(false);
   const [playing,setPlaying]=useState(false);
   useEffect(()=>{if(view==="sparring")setTwinOpen(true)},[view]);
@@ -125,7 +127,10 @@ export default function Journal() {
   }
   useEffect(() => {
     const route = () => {
-      const [key,puzzle] = window.location.hash.slice(1).split("/");
+      const [key,puzzle,skill] = window.location.hash.slice(1).split("/");
+      let focus="";
+      try{focus=decodeURIComponent(skill||"")}catch{}
+      setDrill(key==="sparring"&&puzzle==="drill"?(focus==="Recaptures"||Object.hasOwn(drills,focus)&&focus!=="Time management"?focus:"drill"):"");
       setView(views.some(item => item.key===key) ? key : "overview");
       if (key==="puzzles") setPuzzleId(puzzle || "");
     };
@@ -194,7 +199,7 @@ export default function Journal() {
   }
   function start(profile:Dashboard,manual:boolean){
     setData(profile);secure(isLockedOnDisk());
-    nav(window.location.hash==="#sparring"?"sparring":manual?"games":"overview");
+    nav(!manual&&/^#sparring(?:\/|$)/.test(window.location.hash)?window.location.hash.slice(1):manual?"games":"overview");
     if(manual)setDialog({type:"import"});
     else if(!profile.games.length)setNotice("No recent standard games found. Try importing a PGN.");
   }
@@ -232,7 +237,7 @@ export default function Journal() {
     dialog?.type==="resource" ? (dialog.resource ? "Edit course or tool" : "Add a course or tool") : "";
 
   const selectedPuzzle=data.puzzles.find(p=>p.id===puzzleId) || nextPuzzle(data.puzzleResults,undefined,data.puzzles);
-  const retryCount=data.puzzles.filter(p=>needsPractice(data.puzzleResults[p.id])).length;
+  const retryCount=data.puzzles.filter(p=>reviewDue(data.puzzleResults[p.id])).length;
   const linkedGame=selectedPuzzle && data.games.find(g=>g.id===selectedPuzzle.gameId || (!!g.url&&g.url===selectedPuzzle.url));
   const profile=data.games[0]?.pgn?.match(data.games[0].color==="White"?/^\[White "([^"]+)"\]/m:/^\[Black "([^"]+)"\]/m)?.[1];
   const display=profile?.toLowerCase()===data.handle?profile:data.handle||"Connect account";
@@ -274,7 +279,7 @@ export default function Journal() {
       <div className="content" key={data.handle}>
         <RefreshStatus receipt={receipt} data={data} dismiss={dismiss} run={sync} nav={nav} openImport={()=>setDialog({type:"import"})} blocked={reviewBusy}/>
         {ready && !loadError && (twinOpen || view==="sparring") && <div hidden={view!=="sparring"}>
-          <TwinRoom data={data} name={display} active={view==="sparring"} setPlaying={setPlaying} write={write} temporary={!secured} saveDevice={()=>setControl("save")}/>
+          <TwinRoom drill={drill} data={data} name={display} active={view==="sparring"} setPlaying={setPlaying} write={write} temporary={!secured} saveDevice={()=>setControl("save")}/>
         </div>}
         <div style={{display:"contents"}} key={view}>
         {loadError && <div className="banner" role="alert"><CircleHelp size={18}/><span>{loadError}</span><button className="text-button" onClick={() => void load().catch(error => setLoadError(error.message))}>Retry</button></div>}
@@ -302,8 +307,9 @@ export default function Journal() {
           <EmptyState title={data.games.length ? "No matching games" : "Your game log is empty"} text={data.games.length ? "Try another search or filter." : "Sync Chess.com, import a PGN, or log a game to start reviewing."}
             action={!data.games.length && <button className="button subtle" onClick={() => setDialog({type:"import"})}><Upload size={17}/> Import PGN</button>}/>}
         </Card>}
+        {view==="coach" && <StudyGuide nav={nav}/> }
         {view==="coach" && <Mentor data={data} nav={nav} review={review} solve={id=>nav("puzzles/"+id)}/>}
-        {view==="patterns" && <Insights data={data} openReview={review} openPuzzle={id=>nav("puzzles/"+id)} drill={tag=>{
+        {view==="patterns" && <Insights data={data} spar={tag=>nav("sparring/drill/"+encodeURIComponent(tag))} openReview={review} openPuzzle={id=>nav("puzzles/"+id)} drill={tag=>{
           const [title,instructions,minutes]=drills[tag];
           setDialog({type:"activity",preset:{title,minutes,theme:tag,type:"Drill",drill:tag,next:instructions}});
         }}/>}
@@ -319,10 +325,11 @@ export default function Journal() {
           <Card title="Personalized drills" subtitle={topDrills.length ? "Based on tagged mistakes in your latest 30 games" : "Starter drills until you tag mistakes in your games"}>
             <div className="drills-grid">{(topDrills.length ? topDrills : [{tag:"Hanging pieces",count:0},{tag:"Missed tactics",count:0},{tag:"Endgame technique",count:0}]).map(({tag,count}) => {
               const [title,instructions,minutes] = drills[tag];
-              const completed = data.activities.filter(a => a.drill===tag).length;
+              const completed = data.activities.filter(a => a.drill===tag || (a.sparring?.mode==="round"&&a.sparring.theme===tag)).length;
               return <article className="drill" key={tag}><div className="metric-icon green"><Target size={18}/></div><div className="mini-label">{tag}</div><h3>{title}</h3><p>{instructions}</p>
                 <div className="drill-meta"><span>{minutes} min</span>{count>0 && <span>{count} tagged games</span>}{completed>0 && <span>{completed} sessions</span>}</div>
-                <button className="button subtle" onClick={() => setDialog({type:"activity",preset:{type:"Drill",title,minutes,theme:tag,drill:tag}})}><Plus size={16}/> Log drill</button></article>;
+                <div className="inline-actions">{tag!=="Time management"&&<button className="button subtle" onClick={()=>nav("sparring/drill/"+encodeURIComponent(tag))}>Play 5 moves</button>}
+                  <button className="text-button" onClick={() => setDialog({type:"activity",preset:{type:"Drill",title,minutes,theme:tag,drill:tag}})}><Plus size={16}/> Log drill</button></div></article>;
             })}</div>
           </Card>
           <Card title="Activity over time" subtitle="Practice minutes and puzzle results over the last six weeks">

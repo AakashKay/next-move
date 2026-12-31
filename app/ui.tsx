@@ -227,11 +227,43 @@ function MoveNavigator({moves, data, index, side, jump}: {moves:Move[]; data:Rep
   </>;
 }
 
+function describeMove(m:Move) {
+  if(m.san.startsWith("O-O")) return m.san.startsWith("O-O-O") ? "the king castles queenside" : "the king castles kingside";
+  const to = m.isEnPassant() ? m.to[0]+m.from[1] : m.to;
+  return "the "+pieceNames[m.piece]+" on "+m.from+(m.captured
+    ? " takes the "+pieceNames[m.captured]+" on "+to+(m.isEnPassant()?" and lands on "+m.to:"")
+    : " moves to "+m.to)+(m.promotion?" and promotes to a "+pieceNames[m.promotion]:"")+
+    (m.san.endsWith("#")?" for checkmate":m.san.endsWith("+")?" with check":"");
+}
+
+function questionFor(current:Move, previous?:Move) {
+  if (new Chess(current.before).isCheck()) return "Your king is in check. Can you capture the attacker, block the check or move the king?";
+  if (previous?.captured) return "They took your "+pieceNames[previous.captured]+". Can you take back on "+previous.to+" safely, or do you have a stronger threat?";
+  if (previous) {
+    const board=new Chess(current.before);
+    const hit=board.board().flat().find(p=>p && p.color===current.color && p.type!=="p" && board.attackers(p.square,previous.color).includes(previous.to));
+    if(hit)return "Their "+pieceNames[previous.promotion || previous.piece]+" on "+previous.to+" attacks your "+pieceNames[hit.type]+" on "+hit.square+". Must you save it, or do you have a stronger threat?";
+  }
+  return "If you passed, what could your opponent take or threaten? Choose a move and say why it works.";
+}
+
+function ReadingGuide(){
+  return <details className="review-key">
+    <summary>How to read moves and scores</summary>
+    <p><b>N</b> is a knight, <b>B</b> a bishop, <b>R</b> a rook, <b>Q</b> a queen and <b>K</b> a king. A lowercase file letter starts a pawn move.</p>
+    <p><b>Nxe5+</b> means a knight captures on e5 and gives check. <b>#</b> means checkmate. <b>O-O</b> and <b>O-O-O</b> mean castling kingside and queenside.</p>
+    <p><b>+1.00</b> gives White about one pawn’s advantage. <b>−1.00</b> favors Black, even when the board is flipped. This estimates the whole position. <b>M3</b> means the engine sees a forced mate in three moves.</p>
+    <p><b>?!</b> marks a small slip, <b>?</b> a mistake and <b>??</b> a major error. Stockfish can revise these estimates as it searches deeper.</p>
+  </details>;
+}
+
 function Studio({ game, moves, end, initialPly, pinned, onPin, assisted, children }: ReplayProps & {moves:Move[]; end?:Evaluation}) {
   const side = game.color === "Black" ? "b" : "w";
   const [index,setIndex] = useState(() => Number.isInteger(initialPly) ? Math.min(moves.length,Math.max(0,initialPly!)) : Math.max(0,moves.findIndex(m=>m.color===side)));
   const [flip,setFlip] = useState(side==="b");
   const [arrow,setArrow] = useState(true);
+  const [practice,setPractice] = useState(()=>initialPly===index && moves[index]?.color===side);
+  const [reveal,setReveal] = useState(false);
   const [notes,setNotes] = useState(false);
   const [branch,setBranch] = useState<Move[]>([]);
   const [continuation,setContinuation] = useState<Move[]>([]);
@@ -260,13 +292,34 @@ function Studio({ game, moves, end, initialPly, pinned, onPin, assisted, childre
   const moveName = (n:number) => moves[n] ? labelOf(moves[n]) : "end position";
   const hasPin = pinned !== undefined && pinned >= 0 && pinned <= moves.length;
   const pinnedHere = hasPin && pinned === index;
+  // Grade the learner’s first choice, even after they predict the reply.
+  const attempt=branch[0], prediction=branch[1];
+  const candidate=attempt && data[keyFor(index,[attempt])];
+  const baseline=data[index];
+  const verdict=attempt && assess(attempt,baseline,candidate);
+  const answer=practice && attempt && (reveal || !!prediction || !!candidate?.ending);
+  const best=useMemo(()=>practice && current ? variation(current.before,baseline) : [],[practice,current,baseline]);
+  const response=useMemo(()=>practice && attempt ? variation(attempt.after,candidate)[0] : undefined,[practice,attempt,candidate]);
+  const rationale=useMemo(()=>{
+    if (!practice || !attempt || !baseline || !candidate || !best.length) return "";
+    const text=feedback(attempt,baseline,candidate,best);
+    if (text.startsWith("You found the")) return "Stockfish also chose "+attempt.san+". What does this move protect or attack?";
+    return text;
+  },[practice,attempt,baseline,candidate,best]);
   const share = 50 + (flip ? -46 : 46)*advantage(evaluation?.cp || 0);
   const jump = useCallback((n:number) => {
+    setPractice(false);
+    setReveal(false);
     setContinuation([]);
     setIndex(Math.max(0,Math.min(moves.length,n)));
     setDeep(false);
     setBranch([]);
   }, [moves.length]);
+  function practiceAt(n:number) {
+    jump(n);
+    setNotes(false);
+    setPractice(true);
+  }
   function tryMoves(more:Move[]) {
     if (!more.length || more[0].before!==fen || continuation.length) return;
     const sequential = more.length>1 && moveMs()>0;
@@ -309,16 +362,17 @@ function Studio({ game, moves, end, initialPly, pinned, onPin, assisted, childre
     return ()=>document.removeEventListener("keydown",key);
   },[index,jump]);
 
+  const prompt=practice && (!trial ? "Play your choice" : answer ? "Compare moves" : "Play their reply");
   return <div className="analysis-layout">
     <div className="analysis-stage">
       <div className="analysis-row board-heading">
         <strong><i className={"turn-"+turn}/>{done ? evaluation.ending : turn+" to move"}</strong>
-        <span>{continuation.length ? "Playing line…" : trial ? "Variation" : atEnd ? "End of game" : "Before "+moveName(index)}</span>
-        <b title="Positive scores favor White. M means mate.">{failed && !evaluation ? "—" : displayScore(evaluation)}</b>
+        <span>{prompt || (continuation.length ? "Playing line…" : trial ? "Variation" : atEnd ? "End of game" : "Before "+moveName(index))}</span>
+        {practice ? <b>Move {current.before.split(" ")[5]}</b> : <b title="Positive scores favor White. M means mate.">{failed && !evaluation ? "—" : displayScore(evaluation)}</b>}
       </div>
       <div className="analysis-frame">
-        <div className={"analysis-meter"+(flip?" flipped":"")} aria-hidden="true"><div style={{height:share+"%"}}/></div>
-        <TryBoard history={history} fen={fen} flip={flip} last={last} best={arrow && !notes && !continuation.length ? line[0]:undefined} onPlay={m=>tryMoves([m])} ended={done || !!continuation.length}/>
+        <div className={"analysis-meter"+(flip?" flipped":"")} style={{visibility:practice?"hidden":"visible"}} aria-hidden="true"><div style={{height:share+"%"}}/></div>
+        <TryBoard history={history} fen={fen} flip={flip} last={last} best={!practice && arrow && !notes && !continuation.length ? line[0]:undefined} onPlay={m=>tryMoves([m])} ended={done || !!continuation.length || !!(practice && trial && (!candidate || answer))}/>
       </div>
       <div className="analysis-buttons">
         <button type="button" aria-label="Flip board" title="Flip board" onClick={()=>setFlip(!flip)}><FlipVertical2 size={17}/></button>
@@ -327,9 +381,11 @@ function Studio({ game, moves, end, initialPly, pinned, onPin, assisted, childre
         <span>{index} / {moves.length}</span>
         <button type="button" aria-label="Next move" title="Next game move (→)" onClick={()=>jump(index+1)} disabled={atEnd}><ChevronRight size={19}/></button>
         <button type="button" aria-label="Final position" title="Final position" onClick={()=>jump(moves.length)} disabled={atEnd && !trial}><ChevronsRight size={18}/></button>
-        <button type="button" aria-label="Show best move arrow" title="Show best move arrow" aria-pressed={arrow} onClick={()=>{setArrow(!arrow); setNotes(false);}}><MoveUpRight size={18}/></button>
+        <button type="button" aria-label="Show best move arrow" title="Show best move arrow" aria-pressed={arrow && !practice} disabled={practice} onClick={()=>{setArrow(!arrow); setNotes(false);}}><MoveUpRight size={18}/></button>
       </div>
-      {trial ? <div className="variation-actions">
+      {practice ? <div className="review-task" role="status">
+        {answer ? "Your line · "+branch.map(labelOf).join(" ") : trial ? candidate ? "Play the strongest reply for "+turn+", or check your move below." : failed ? "Engine paused. Retry below." : "Checking the position…" : questionFor(current,last)}
+      </div> : trial ? <div className="variation-actions">
         <button type="button" className="text-button" onClick={undo}><Undo2 size={15}/>Undo</button>
         <span>{branch.slice(-4).map(labelOf).join(" ")}</span>
         <button type="button" className="text-button" onClick={()=>jump(index)}><RotateCcw size={14}/>Back to game</button>
@@ -340,9 +396,10 @@ function Studio({ game, moves, end, initialPly, pinned, onPin, assisted, childre
     </div>
 
     <div className="analysis-panel">
-      <div className="analysis-tabs">
-        <button type="button" aria-pressed={!notes} onClick={()=>setNotes(false)}><Activity size={16}/>Analysis</button>
-        <button type="button" aria-pressed={notes} onClick={()=>{setNotes(true); if (trial) jump(index);}}><NotebookPen size={16}/>Review notes{assisted && <i title="Includes coaching notes"/>}</button>
+      <div className="analysis-tabs tutor-tabs">
+        <button type="button" aria-pressed={practice} disabled={!current} onClick={()=>{if(!practice)practiceAt(index)}}>Try first</button>
+        <button type="button" aria-pressed={!notes&&!practice} onClick={()=>{if(practice)jump(index);setNotes(false)}}><Activity size={16}/>Analysis</button>
+        <button type="button" aria-pressed={notes} onClick={()=>{setNotes(true); if (trial || practice) jump(index);}}><NotebookPen size={16}/>Review notes{assisted && <i title="Includes coaching notes"/>}</button>
       </div>
       <section hidden={!notes} className="analysis-notes">
         <div className="review-pin">
@@ -359,6 +416,29 @@ function Studio({ game, moves, end, initialPly, pinned, onPin, assisted, childre
         </div>
         {!failed && progress<total && <progress aria-label="Game analysis" max={total} value={progress}/>}
         {failed && <p role="alert" className="form-error">Stockfish couldn’t finish. You can still replay moves and save notes.</p>}
+        {practice ? <div className="analysis-insight review-practice">
+          {!answer ? <>
+            <strong>{trial ? "What would they play?" : "What would you play?"}</strong>
+            <p>{trial ? "You chose "+attempt.san+". Switch sides for one move. Look for a check, a capture or an attack on two pieces." : "Move a piece on the board, then predict the other side’s response. The original moves and engine suggestions stay hidden until you compare."}</p>
+            <div className="review-choices">
+              {trial && <button type="button" className="button primary" disabled={!candidate} onClick={()=>setReveal(true)}>Check my move</button>}
+              {trial && <button type="button" className="text-button" onClick={()=>practiceAt(index)}>Choose again</button>}
+              {!trial && <button type="button" className="button subtle" onClick={()=>jump(index)}>Show analysis</button>}
+            </div>
+          </> : <>
+            <div className="analysis-row" role="status"><strong>Your choice · {attempt.san}</strong>
+              {verdict && <span className={"move-grade grade-"+verdict.severity}>{verdict.verdict}</span>}</div>
+            {candidate?.ending && <p>{candidate.ending}{candidate.mate===0 ? "." : " · Draw"}</p>}
+            {rationale ? <p>{rationale}</p> : !failed && <p>Comparing moves…</p>}
+            {response && <p><b>{!prediction ? "Stockfish’s reply" : moveKey(response)===moveKey(prediction) ? "You predicted the top reply" : "You predicted "+prediction.san+". Top reply"} · {response.san}</b><br/>{describeMove(response)[0].toUpperCase()+describeMove(response).slice(1)}.</p>}
+            <p><b>In the game</b> · {labelOf(current)}{moves[index+1]?" "+labelOf(moves[index+1]):""}. {moveKey(current)===moveKey(attempt) ? "You repeated the game move." : "You chose a different move."}</p>
+            <div className="review-choices">
+              {response && <button type="button" className="button primary" onClick={()=>{jump(index);setBranch([attempt,response])}}>Explore reply</button>}
+              <button type="button" className="button subtle" onClick={()=>practiceAt(index)}>Try again</button>
+              <button type="button" className="text-button" onClick={()=>jump(index)}>Show analysis</button>
+            </div>
+          </>}
+        </div> : <>
         <div className="analysis-insight">
           <div className="analysis-row">
             <strong>{trial ? "Exploring "+labelOf(last!) : atEnd ? "Final position" : (current.color === side ? "You played " : "Opponent played ") + labelOf(current)}</strong>
@@ -390,6 +470,8 @@ function Studio({ game, moves, end, initialPly, pinned, onPin, assisted, childre
         </div>
         <EvaluationChart moves={moves} index={index} data={data} jump={jump}/>
         <MoveNavigator moves={moves} index={index} data={data} jump={jump} side={side}/>
+        </>}
+        <ReadingGuide/>
       </section>}
     </div>
   </div>;

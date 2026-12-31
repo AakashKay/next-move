@@ -3,9 +3,12 @@ import { useState, type FormEvent } from "react";
 import { BookLock, FileUp, LockKeyhole, ShieldCheck, LoaderCircle, LogOut } from "lucide-react";
 import { Field, Modal } from "./ui";
 import { begin, unlockDevice, saveOnDevice, endSession, unsaved } from "../lib/device-journal";
-import { validHandle, type Dashboard } from "../lib/model";
+import { TwinRoom } from "./twin";
+import { Swords } from "lucide-react";
+import { empty, validHandle, type Dashboard, type Activity } from "../lib/model";
 
 export function Welcome({start,twin}:{twin:boolean;start:(data:Dashboard,importing:boolean)=>void}){
+  const [demo,tryDemo]=useState(false);
   const [mode,setMode]=useState<"start"|"unlock"|"manual">("start");
   const [name,rename]=useState(""),[pass,secret]=useState("");
   const [busy,loading]=useState(false),[problem,warn]=useState("");
@@ -21,6 +24,7 @@ export function Welcome({start,twin}:{twin:boolean;start:(data:Dashboard,importi
       start(profile,manual);
     }catch(error){warn(error instanceof Error?error.message:"Couldn’t load your games. Try importing a PGN instead.");loading(false);}
   }
+  if(demo)return <TryTwin exit={()=>tryDemo(false)}/>;
   return <main className="onboarding guest-home">
     <section className="intro-card">
       <div className="intro-photo"><div className="brand"><span className="logo"/>Next Move</div></div>
@@ -36,6 +40,7 @@ export function Welcome({start,twin}:{twin:boolean;start:(data:Dashboard,importi
         <div className="guest-links">
           {mode==="start"?<><button disabled={busy} className="text-button" onClick={()=>change("manual")}><FileUp size={17}/>Import PGN</button><button disabled={busy} className="text-button" onClick={()=>change("unlock")}><BookLock size={17}/>Unlock saved journal</button></>:<button disabled={busy} className="text-button" onClick={()=>change("start")}>Back to public games</button>}
         </div>
+        {mode==="start"&&<button type="button" className="tt-demo-link" disabled={busy} onClick={()=>tryDemo(true)}><Swords size={18}/>Try a guided 5-move drill</button>}
         <div className="privacy-info"><ShieldCheck size={21}/><small>{unlock?"Your passphrase stays on this device. Clearing browser data removes saved journals.":"No sign-up. Only public games are fetched. Notes and progress stay in this tab unless you save them on this device."}</small></div>
       </div>
     </section>
@@ -69,4 +74,15 @@ export function SessionControl({secured,onSave,kind,close}:{secured:boolean;onSa
       </div>
     </form>
   </Modal>
+}
+
+function TryTwin({exit}:{exit:()=>void}){
+  const [activities,update]=useState<Activity[]>([]);
+  const [playing,setPlaying]=useState(false);
+  return <main className="tt-demo">
+    <header><span><b>Next Move · Guest practice</b>Demo history clears on exit.</span>
+      <button className="button subtle" onClick={()=>{if(!playing||window.confirm("Leave this game and clear your demo progress?"))exit()}}>Exit demo</button></header>
+    <TwinRoom demo drill="drill" data={{...empty,activities}} name="Guest" active setPlaying={setPlaying}
+      write={async(_,id,record)=>{update(a=>[record as Activity,...a.filter(x=>x.id!==id)])}}/>
+  </main>;
 }

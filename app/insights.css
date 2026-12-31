@@ -120,3 +120,20 @@
 .insights .panel-head select { max-width:45%; flex-shrink:0; }
 .ins-evidence > p { margin-bottom:12px; }
 .insights .panel-head > div { min-width:0; }
+
+.analysis-tabs.tutor-tabs { grid-template-columns: .8fr 1fr 1.24fr; }
+.analysis-tabs.tutor-tabs button { min-height:38px; height:auto; font-size:.875rem; }
+.review-task { padding:10px 12px; background:var(--engine-tint); color:#164c3e; font-size:.94rem; line-height:1.48; border-radius:9px; }
+.analysis-main .review-practice { padding:16px; gap:12px; }
+.analysis-main .review-practice p, .review-key p { line-height:1.55; font-size:.94rem; color:#344f46; }
+.review-choices { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
+.review-choices :is(.text-button,.button) { font-size:.875rem; min-height:38px; }
+.review-key { padding:6px 0; }
+.review-key summary,.ins-evidence summary { cursor:pointer; color:#17614e; font-weight:650; font-size:.875rem; padding-block:6px; }
+.review-key p { margin-top:.5rem; }
+@media (max-width:480px) {
+  .tutor-tabs svg {display:none}
+  .analysis-layout .board-heading { height:auto; min-height:36px; flex-wrap:wrap; }
+}
+.ins-evidence > p + .ins-kicker { margin-top:16px; }
+.ins-pace .ins-tempo { margin-top:7px; color:#135944; }

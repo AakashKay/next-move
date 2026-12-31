@@ -125,3 +125,10 @@
 @container (max-width:375px) {
   .drill-stage:has(.drill-track i+i) .drill-question { min-height:5.68em; }
 }
+.drill-reply { font-size:.95rem; border:1px solid var(--line); border-radius:10px; padding:12px 14px; color:var(--ink); }
+.drill-reply b,.drill-reply summary { color:var(--drill-ink); font-weight:700; }
+.drill-reply summary { cursor:pointer; }
+.drill-reply p { margin:4px 0 0; }
+.drill-reply .drill-line,.drill-reply .text-button { margin-top:9px; }
+.drill-reply .drill-line button { padding:7px 19px; min-height:38px; font-size:.95rem; }
+.drill-stage .drill-help,.drill-stage .drill-coach footer,.drill-pack .drill-note {font-size:.875rem;line-height:1.5}

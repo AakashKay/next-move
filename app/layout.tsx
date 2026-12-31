@@ -11,6 +11,8 @@ import "./twin.css";
 import "./guest.css";
 
 import "./refresh.css";
+import "./learn-flow.css";
+import "./tutor.css";
 
 export const metadata: Metadata = {
   title: "Next Move · Chess Training Journal",

@@ -2,7 +2,7 @@ import { Chess, type Move } from "chess.js";
 import type { Dashboard, Game, Review } from "./model";
 import type { GamePuzzle } from "./puzzles";
 
-export type Start = { fen: string; label: string; gameId?: string; original?: string };
+export type Start = { fen: string; label: string; gameId?: string; leadIn?: string; original?: string };
 export type Focus = { theme: string; count: number; cue: string; starts: Start[] };
 
 // Standard opening positions and composed exercises, never another player's data.
@@ -16,30 +16,37 @@ const exercises = new Map<string, string[]>([
   ["Hanging pieces", [
     "Check what the last move attacked. Count defenders before you move one away.",
     "r1bqkb1r/2pp1ppp/p1n2n2/1p2p3/B3P3/5N2/PPPP1PPP/RNBQ1RK1 w kq - 0 6",
+    "rnbqkb1r/pppppppp/5n2/4P3/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2",
   ]],
   ["King safety", [
     "Look for checks and mating threats before starting your own attack.",
     "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3",
+    "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR b KQkq - 3 3",
   ]],
   ["Missed tactics", [
     "Compare all checks and captures. Look for moves that attack two targets.",
     "3r3k/pp4pp/8/4N3/8/8/PP4PP/6K1 w - - 0 22",
+    "6k1/pp4pp/8/8/4n3/8/PP4PP/3R3K b - - 0 22",
   ]],
   ["Calculation", [
     "Pick two moves and predict the toughest reply to each before deciding.",
     "r1bqk2r/pppp1ppp/2n2n2/8/1b1NP3/2N5/PPP2PPP/R1BQKB1R w KQkq - 3 6",
+    "r1bqkb1r/ppp2ppp/2n2n2/3Pp1N1/2B5/8/PPPP1PPP/RNBQK2R b KQkq - 0 5",
   ]],
   ["Opening principles", [
     "Develop a fresh piece, contest the center and find a safe route for your king.",
     "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",
+    "rnbqkb1r/ppp2ppp/4pn2/3p2B1/2PP4/2N5/PP2PPPP/R2QKBNR b KQkq - 3 4",
   ]],
   ["Endgame technique", [
     "Count pawn moves to promotion and compare both kings’ routes.",
     "8/6pp/4k3/8/4K3/8/5PP1/8 w - - 0 34",
+    "8/5pp1/8/3k4/8/2K5/PP6/8 b - - 0 40",
   ]],
   ["Positional play", [
     "Find your least active piece. Improve it without allowing a pawn break.",
     "r1bq1rk1/ppp1npbp/3p1np1/3Pp3/2P1P3/2N2N2/PP2BPPP/R1BQ1RK1 w - - 1 9",
+    "r1bq1rk1/pp1nbppp/2p2n2/3p2B1/3P4/2NBP3/PPQ2PPP/R3K1NR w KQ - 2 9",
   ]],
 ]);
 
@@ -106,7 +113,9 @@ export function twinProfile(data: Dashboard) {
       const list = positions.get(theme) ?? [];
       if (list.length >= 12 || list.some(s => key(s.fen) === key(move.before)) || !decision(move)) return;
       const label = "vs " + (game.opponent || "opponent") + " · move " + move.before.split(" ")[5];
-      list.push({ fen: move.before, label, gameId: game.id, original: move.san });
+      const prior=moves[moves.indexOf(move)-1];
+      list.push({ fen: move.before, label, gameId: game.id, original: move.san,
+        leadIn:prior?.after===move.before ? prior.lan : undefined });
       positions.set(theme, list);
     }
     for (const r of reviews) for (const tag of r.tags) register(tag);
@@ -155,7 +164,8 @@ export function twinProfile(data: Dashboard) {
   }
   const focuses: Focus[] = [];
   for (const [theme, [cue, ...examples]] of exercises) {
-    const starts = positions.get(theme) ?? examples.map(fen => ({ fen, label: "Starter · move " + fen.split(" ")[5] }));
+    const starters = examples.map((fen,i) => ({ fen, label: "Practice position " + (i+1) }));
+    const starts = [...(positions.get(theme) ?? []), ...starters.filter(s=>!positions.get(theme)?.some(x=>key(x.fen)===key(s.fen)))];
     focuses.push({ theme, count: tags.get(theme)?.size ?? 0, starts, cue });
   }
   focuses.sort((a,b) => b.count - a.count || Number(!!b.starts[0].gameId) - Number(!!a.starts[0].gameId));

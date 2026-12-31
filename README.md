@@ -10,6 +10,7 @@ Next Move turns your chess games into a personal practice plan. Enter a public C
 2. Open **Coach** to explore a recurring mistake. Replay a position and predict the opponent’s reply before checking the engine line.
 3. In **Puzzles**, solve positions from your games. The trainer skips positions without a clear exercise.
 4. Open **Practice plan** for the next drill. Use **Insights** to compare results and keep track of what you want to work on next.
+5. In **Sparring Twin**, choose a focused drill or full game. Read the objective first, use progressive hints or **Coach me during play**, and review the scored pressure tests separately from practice moves. Retry missed positions and revisit them through spaced practice.
 
 ## Privacy and saving
 

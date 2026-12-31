@@ -13,6 +13,7 @@ type BoardProps = {
   onMove: (uci: string) => void;
   disabled?: boolean;
   hint?: string;
+  clue?: string;
 };
 type Frame = { fen: string; history: Move[] };
 
@@ -40,7 +41,7 @@ function HintArrow({move, flip}: {move:Move; flip:boolean}) {
   </svg>;
 }
 
-export function TwinBoard({fen,orientation,lastMove,onMove,disabled=false,hint}:BoardProps) {
+export function TwinBoard({fen,orientation,lastMove,onMove,disabled=false,hint,clue}:BoardProps) {
   const board = useMemo(()=>new Chess(fen),[fen]);
   const position = board.fen();
   const [frame, setFrame] = useState<Frame>({fen:position,history:[]});
@@ -106,9 +107,9 @@ export function TwinBoard({fen,orientation,lastMove,onMove,disabled=false,hint}:
       const danger = check && piece?.type==="k" && piece.color===board.turn();
       const label = piece ? (piece.color==="w"?"white ":"black ")+pieceNames[piece.type] : "empty";
       return <button key={square} type="button" data-square={square}
-        className={["square",(row+col)%2?"dark":"",played?"played":"",selected===square?"picked":"",
+        className={["square",(row+col)%2?"dark":"",played?"played":"",clue===square?"tt-clue":"",selected===square?"picked":"",
           target ? (target.captured?"can-take":"can-play") : "",danger?"in-check":"",active?"can-drag":""].join(" ")}
-        aria-label={square+", "+label+(danger?", in check":"")+(target?", play "+target.san:"")+(played?", last move":"")}
+        aria-label={square+", "+label+(clue===square?", suggested piece":"")+(danger?", in check":"")+(target?", play "+target.san:"")+(played?", last move":"")}
         aria-disabled={blocked} aria-pressed={selected===square}
         ref={node=>{buttons.current[index]=node;}} tabIndex={index===focus && !promotions.length ? 0 : -1}
         onFocus={()=>setFocus(index)} onKeyDown={e=>navigate(e,index)}

@@ -5,7 +5,7 @@ import { ArrowRight, ArrowUpRight, ArrowDownRight, Check, ChevronLeft, ChevronRi
 import { Chess } from "chess.js";
 import { categories, type Dashboard, type Game, type Goal, dateKey, drills, formatDate, parseDate } from "../lib/model";
 import { clockSetting, playerRating, opponentRating, strength } from "../lib/metrics";
-import { nextPuzzle, type GamePuzzle } from "../lib/puzzles";
+import { nextPuzzle, type GamePuzzle, needsPractice, recallDate, reviewDue } from "../lib/puzzles";
 import { Piece } from "./piece";
 import { EmptyState } from "./ui";
 
@@ -110,9 +110,10 @@ function Focus({data,nav}:{data:Dashboard;nav:(dest:string)=>void}) {
   const suggested = nextPuzzle(data.puzzleResults,undefined,data.puzzles);
   if(!suggested)return <section className="plan-cover onboarding-focus">
     <div className="focus-tag"><Crosshair size={16}/>Training focus</div>
-    <h2>{data.games.length?"Review a key decision":"Add your games"}</h2>
-    <p>{data.games.length?"Stockfish checks for teachable moments. Your next puzzle will appear here when there’s a clear tactic.":"Sync your Chess.com games or import a PGN to start your first review."}</p>
-    <button className="button focus-cta" onClick={()=>nav("games")}>Open journal</button>
+    <h2>Spot the threat</h2>
+    <p>Take five turns against your Twin. Before each move, say what your opponent could do next and how you’ll respond.</p>
+    <div className="focus-controls"><button className="button focus-cta" onClick={()=>nav("sparring/drill")}>Try a 5-move drill</button>
+    <button className="text-button" onClick={()=>nav("games")}>{data.games.length?"Review a game":"Add games"}</button></div>
   </section>;
   const remaining=data.puzzles.filter(p=>p.id!==suggested.id);
   const deck=[suggested,...remaining.filter(p=>!data.puzzleResults[p.id]?.solvedOn), ...remaining.filter(p=>data.puzzleResults[p.id]?.solvedOn)];
@@ -120,15 +121,19 @@ function Focus({data,nav}:{data:Dashboard;nav:(dest:string)=>void}) {
   const start = ()=>nav("puzzles/"+puzzle.id);
   const side=puzzle.fen.split(" ")[1]==="b"?"Black":"White";
   const seen=data.puzzleResults[puzzle.id];
+  const due=reviewDue(seen);
+  const later=recallDate(seen);
+  const cue=needsPractice(seen)?"Try without hints":due?"Recall due":later?"Revisit "+formatDate(later):offset?"Game puzzle":"Today’s focus";
   return <section className="focus-card">
     <div className="focus-copy">
-      <div className="focus-tag"><Crosshair size={16}/>{offset ? "Game puzzle" : seen ? "Practice again" : "Today’s focus"}</div>
+      <div className="focus-tag"><Crosshair size={16}/>{cue}</div>
       <h2>{puzzle.title}</h2>
-      <p>{puzzle.theme+" · From your game against "+puzzle.opponent+" on "+formatDate(puzzle.date)+"."}</p>
+      <p>{puzzle.prompt}</p>
       <div className="focus-meta"><i className={side}/>{side} to move <span/> Move {puzzle.fen.split(" ")[5]}</div>
-      <div className="focus-controls"><button type="button" className="button focus-cta" onClick={start}>{seen?.solvedOn?"Retry drill":seen?"Resume drill":"Start drill"}<ArrowRight size={17}/></button>
-        <button type="button" className="round" aria-label="Previous drill" onClick={()=>setOffset((offset+deck.length-1)%deck.length)}><ChevronLeft size={17}/></button>
-        <button type="button" className="round" aria-label="Next drill" onClick={()=>setOffset((offset+1)%deck.length)}><ChevronRight size={17}/></button>
+      <div className="focus-source">vs {puzzle.opponent} · {formatDate(puzzle.date)}{puzzle.switched?" · Switched sides":""}</div>
+      <div className="focus-controls"><button type="button" className="button focus-cta" onClick={start}>{due?"Try again":seen?"Replay early":"Solve puzzle"}</button>
+        {deck.length>1&&<><button type="button" className="round" aria-label="Previous drill" onClick={()=>setOffset((offset+deck.length-1)%deck.length)}><ChevronLeft size={17}/></button>
+        <button type="button" className="round" aria-label="Next drill" onClick={()=>setOffset((offset+1)%deck.length)}><ChevronRight size={17}/></button></>}
       </div>
     </div>
     <button className="board-launch" type="button" aria-label={"Play "+puzzle.title} onClick={start}><PositionPreview puzzle={puzzle}/></button>
@@ -186,6 +191,11 @@ export function Overview({data,week,syncing,sync,nav,onReview,onGoal,onLog}:{
   const reviewed=data.games.filter(g=>data.reviews[g.id]).slice(0,30);
   const patterns=patternCounts(reviewed,data).filter(p=>p.count>0).slice(0,3);
   const puzzles=weeklyPuzzleResults(data,week);
+  const revisits=data.puzzles.filter(p=>data.puzzleResults[p.id]?.firstTry===false);
+  const recovered=revisits.filter(p=>{
+    const r=data.puzzleResults[p.id];
+    return r.lastClean && r.solvedOn && (r.lastSolvedOn||r.solvedOn)>r.attemptedOn;
+  }).length;
   const practice=data.activities.filter(s=>inWeek(s.date,week));
   const similar=data.games.filter(g=>strength(g)==="similar");
   const fewer=data.games.filter(g=>strength(g)==="lower").length;
@@ -209,6 +219,9 @@ export function Overview({data,week,syncing,sync,nav,onReview,onGoal,onLog}:{
           return <button key={String(label)} onClick={()=>nav(String(dest))}><Glyph size={19}/><strong>{String(n)}</strong>{String(label)}</button>;
         })}
       </div>
+      {revisits.length>0&&<button type="button" className="recall-result" onClick={()=>nav("practice")}>
+        <RefreshCw size={18}/><span><b>Recall across days · {recovered} of {revisits.length}</b><br/>Puzzles you missed or got help with, then solved unaided on a later day. Only your latest try counts.</span>
+      </button>}
       <div className="week-sub"><h3>Weekly goals</h3><button className="icon-button" type="button" aria-label="Add weekly goal" onClick={onGoal}><Plus size={18}/></button></div>
       {goals.length?<div className="goals-preview">{goals.slice(0,3).map(goal=>{
         const value=goalValue(goal,data);
@@ -218,8 +231,11 @@ export function Overview({data,week,syncing,sync,nav,onReview,onGoal,onLog}:{
     </Card>
     <Card title={game&&data.letters[game.id]?"AI coach":"Coach’s notebook"} className="notebook" action={candidate.length>1?<div className="inline-actions"><button className="icon-button outlined" aria-label="Previous lesson" onClick={()=>setLesson((lesson+candidate.length-1)%candidate.length)}><ChevronLeft size={16}/></button><button className="icon-button outlined" aria-label="Next lesson" onClick={()=>setLesson((lesson+1)%candidate.length)}><ChevronRight size={16}/></button></div>:undefined}>
       {game?<div className="lesson-copy"><div className="lesson-meta"><ChessKnight size={17}/>vs {game.opponent} · {formatDate(game.date)} · {data.reviews[game.id].assisted?"Coaching note":"Your review"}</div>
+        <p>What was the turning point? Name a second move and the reply you’d expect.</p>
+        <details key={game.id} className="notebook-lesson"><summary>Read the lesson</summary>
         <h3>{data.reviews[game.id].turningPoint || game.opening}</h3><p>{data.letters[game.id] || data.reviews[game.id].lesson}</p>
         {data.reviews[game.id].next&&<aside><Target size={19}/><span>{data.reviews[game.id].next}</span></aside>}
+        </details>
         <div className="inline-actions"><button type="button" className="button subtle" onClick={()=>onReview(game)}>Explore position</button>{link("Ask your coach","coach")}</div></div>:<EmptyState title="Learn from your last game" text="Save a lesson in a review to revisit it here." action={link("Open journal","games")}/>}
     </Card>
     <Card title="Recurring mistakes" className="recurring" action={link("Insights","patterns")}>

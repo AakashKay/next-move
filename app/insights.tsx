@@ -4,13 +4,14 @@ import { useState } from "react";
 import { ArrowRight, ChevronRight, Clock3, Crosshair, Plus, Puzzle, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { type Dashboard, type Game, categories, drills, formatDate } from "../lib/model";
 import { clockSetting, gameOrder, matchingGap, opponentRating, playerRating, strength, thinkTime } from "../lib/metrics";
-import type { GamePuzzle } from "../lib/puzzles";
+import { type GamePuzzle, nextPuzzle } from "../lib/puzzles";
 import { Card } from "./dashboard";
 import { EmptyState, Modal } from "./ui";
 
 type Props = {
   data: Dashboard;
   openReview: (g: Game) => void;
+  spar: (tag:string)=>void;
   drill: (tag: string) => void;
   openPuzzle: (id: string) => void;
 };
@@ -28,6 +29,21 @@ const bands = {
 };
 const bandKeys = Object.keys(bands) as Array<keyof typeof bands>;
 const forcing = ["Missed tactics", "Hanging pieces", "Calculation"];
+// An exercise can come from a tagged game without testing the tagged skill.
+const related:Record<string,string[]> = {
+  "Missed tactics": ["Double attack","Mate in one","Mate in two","Forcing moves"],
+  "Positional play": ["Active play"],
+};
+const cues:Record<string,string> = {
+  "Hanging pieces":"A hanging piece can be taken without a fair trade. After each move, name the piece your opponent just attacked and who protects it.",
+  "Missed tactics":"Look for a move that forces an answer. Check for attacks on the king first, then captures and attacks on two pieces.",
+  "King safety":"Imagine your opponent gets another turn. Which check could they give, and where could your king escape?",
+  "Opening principles":"Count how many knights and bishops are still on their starting squares. Can you bring one out while protecting the center?",
+  "Time management":"Save a longer pause for moves that change what can be captured. Before you commit, name the strongest reply.",
+  "Endgame technique":"Count how many turns the fastest pawn needs to reach the last rank. Can the other king get there in time?",
+  "Calculation":"Picture three moves before you touch a piece. Name your choice, their strongest reply and what you would do next.",
+  "Positional play":"Find your least useful piece. Pick a square where it would protect a teammate or threaten a target.",
+};
 const blank = {speed:"", side:"", band:"", opening:"", source:""};
 const unique = (values:string[]) => [...new Set(values.filter(Boolean))].sort((a,b) => a.localeCompare(b, "en", {numeric:true}));
 const percent = (n:number, total:number) => Math.round(100*n / total) + "%";
@@ -49,16 +65,18 @@ function tagGroups(games:Game[], data:Dashboard) {
     .sort((a,b) => b.games.length-a.games.length);
 }
 
-function Evidence({selection, data, openReview, openPuzzle, drill, close}:Props & {selection:Selection; close:()=>void}) {
+function Evidence({selection, data, openReview, openPuzzle, drill, spar, close}:Props & {selection:Selection; close:()=>void}) {
   const [limit,setLimit] = useState(8);
   const {tag, games, title} = selection;
   return <Modal title={title} onClose={close}>
     <div className="ins-evidence">
       {tag && <div className="ins-drill">
         <strong>{drills[tag][0]} · {drills[tag][2]} min</strong>
-        <p>{drills[tag][1]}</p>
-        <button type="button" className="text-button" onClick={() => {close(); drill(tag);}}><Plus size={15}/>Log drill</button>
+        <p>{cues[tag]}</p><p>{drills[tag][1]}</p>
+        <div className="inline-actions">{tag!=="Time management"&&<button type="button" className="button subtle" onClick={()=>{close();spar(tag)}}>Try against Twin <ArrowRight size={15}/></button>}
+          <button type="button" className="text-button" onClick={() => {close(); drill(tag);}}><Plus size={15}/>Log drill</button></div>
       </div>}
+      {tag && games.length>=2 && <p>Try the same idea in two games. Before revealing either lesson, replay each decision and say what the opponent could do next.</p>}
       {title==="Clock estimates" && <p>Times use your clock before and after the marked move, adjusted for the increment. Only games with both readings are included.</p>}
       <div className="ins-kicker">{gameCount(games.length)} · Newest first</div>
       {games.slice(0,limit).map(game => {
@@ -70,7 +88,10 @@ function Evidence({selection, data, openReview, openPuzzle, drill, close}:Props 
               <small>{formatDate(game.date)} · {game.color} · {clockSetting(game) || game.mode} · {game.opening}</small></span>
             <span className={"pill "+game.result.toLowerCase()}>{game.result}</span><ChevronRight size={16}/>
           </button>
-          {review && <p>{review.turningPoint && <strong>{review.turningPoint} · </strong>}{review.lesson || review.next}</p>}
+          {review && (review.turningPoint || review.lesson || review.next) && <details>
+            <summary>Reveal the game lesson</summary>
+            <p>{review.turningPoint && <strong>{review.turningPoint} </strong>}{review.lesson || review.next}</p>
+          </details>}
           {time && <small>{time.move} · ~{time.spent}s spent · {Math.floor(time.before/60)}m {Math.floor(time.before%60)}s available</small>}
           <div className="ins-actions">
             <button className="text-button" type="button" onClick={()=>{close(); openReview(game);}}>{reviewLabels[sourceOf(data,game)]}<ArrowRight size={14}/></button>
@@ -91,8 +112,10 @@ function Focus({games, data, openPuzzle, openReview, show}:Group) {
   const examples = combine ? tactical : top.games;
   if (!examples.length) return <div className="panel"><EmptyState title="No mistakes tagged yet" text="Replay one game and tag the first decision you would change." action={<button type="button" className="button subtle" onClick={()=>openReview(games.find(g=>!data.reviews[g.id]) || games[0])}>Review a game</button>}/></div>;
   const title = combine ? "Check both sides’ forcing moves" : drills[top.tag][0];
-  const candidates = (data.puzzles ?? []).filter(p=>examples.some(g=>isPuzzleGame(g,p)));
-  const puzzle = candidates.find(p=>!data.puzzleResults[p.id]?.solvedOn) || candidates[0];
+  const themes = combine ? forcing : [top.tag];
+  const candidates = (data.puzzles ?? []).filter(p=>!p.switched && examples.some(g=>isPuzzleGame(g,p)) &&
+    themes.some(tag=>tag===p.theme || related[tag]?.includes(p.theme)));
+  const puzzle = candidates.length ? nextPuzzle(data.puzzleResults,undefined,candidates) : undefined;
   const example = examples[0];
   const won = examples.filter(g=>g.result==="Win").length;
   return <section className="panel ins-focus">
@@ -105,7 +128,7 @@ function Focus({games, data, openPuzzle, openReview, show}:Group) {
       <h2>{title}</h2>
       <p>{combine ? "Missed tactics, loose pieces or calculation errors appeared in " : "The “"+top.tag+"” tag appeared in "}
         <b>{examples.length} of {annotated.length}</b> {annotated.length===1 ? "game" : "games"} with notes{won ? ", including "+won+(won===1?" win":" wins"):""}.
-        {" "}{combine ? "Before moving, name your strongest check or capture and their best reply." : drills[top.tag][1]}</p>
+        {" "}{combine ? "Before moving, name your strongest check or capture and their best reply." : cues[top.tag]}</p>
     </div>
     <div className="ins-cta">
       {puzzle ? <button type="button" className="button primary" onClick={()=>openPuzzle(puzzle.id)}><Puzzle size={16}/>Solve position</button> :
@@ -152,7 +175,7 @@ function Mistakes({games, data, show, openReview}:Group) {
           </button>;
         })}
       </div>
-      <p className="ins-footnote">{split ? summary+"Check the opponents in each group before judging progress." : "Saved reviews take priority over automatic notes. Choose a tag to see the moves and a drill."}</p>
+      <p className="ins-footnote">{split ? summary+"Compare games at the same time control against similar opponents. A drop means fewer games carried that tag." : "Each bar counts games with that issue, once per game. A game can have several tags. Pick a bar for a drill and replay examples."}</p>
     </> : <EmptyState title="No notes in this view" text="Add a review to start comparing your games." action={<button className="button subtle" type="button" onClick={()=>openReview(games[0])}>Review game</button>}/>}
   </Card>;
 }
@@ -192,6 +215,7 @@ function Pace({games,data,openReview,show}:Group) {
     <p>You had {Math.floor(fastest.before/60)}m {Math.floor(fastest.before%60)}s left against {fastest.game.opponent}. {quick.length
       ? "In "+quick.length+" of "+timed.length+" tagged positions you moved in under five seconds with at least a minute left."
       : "This was your quickest decision among the tagged positions with clock data."}</p>
+    {fastest.spent<5 && fastest.before>=60 && <p className="ins-tempo">Replay this spot slowly. Before moving, name a reply that could spoil your plan.</p>}
     <div className="ins-actions">
       <button type="button" className="text-button" onClick={()=>openReview(fastest.game)}>Replay {fastest.move}<ArrowRight size={15}/></button>
       <button type="button" className="text-button" onClick={()=>show({title:"Clock estimates",games:timed.map(t=>t.game).sort(gameOrder)})}>All estimates<ChevronRight size={15}/></button>

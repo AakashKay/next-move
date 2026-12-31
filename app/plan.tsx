@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowRight, CalendarDays, Check, ChevronDown, ChevronRight, Clock3, Plus, Puzzle, RefreshCw } from "lucide-react";
+import { ArrowRight, CalendarDays, Check, ChevronDown, ChevronRight, Clock3, Plus, Puzzle, Swords, BookOpen, BrainCircuit } from "lucide-react";
 import { type Dashboard, type Game, type CoachingWeek, type Activity, dateKey, formatDate, monday, parseDate, drills } from "../lib/model";
-import { nextPuzzle, needsPractice } from "../lib/puzzles";
+import { nextPuzzle, recallDate, reviewDue, needsPractice } from "../lib/puzzles";
 import { strength } from "../lib/metrics";
 import { Card, patternCounts, weekLabel } from "./dashboard";
 
@@ -21,10 +21,10 @@ function scheduledPlan(data:Dashboard, week:string):CoachingWeek {
   const base="plan-"+week+"-";
   return {week,focus:title,sample:sample.length?tag+" appeared in "+sample.length+" of your last "+prior.length+" reviews before this week. Watch for it in your next two games.":"Save a game review and tag mistakes to personalize future plans.",
     sessions:[
-      {id:base+"warmup",date:day(0),theme:tag,type:"Drill",minutes:10,title:"Recall last week’s lesson",instructions:previous?.next || "Start with three positions from the puzzle room. Predict the reply to your first move before you play it.",next:"Try the same idea in a game and note where you hesitate."},
-      {id:base+"focus",date:day(1),theme:tag,type:"Drill",minutes,title,instructions:step,next:"Write down the first clue you missed in each position."},
+      {id:base+"warmup",date:day(0),theme:tag,type:"Drill",minutes:10,title:"Recall last week’s lesson",instructions:previous?.next || "Try one position without hints. Predict their reply, then explain why your move works. If you have no puzzles yet, try a 5-move drill.",next:"Try the same idea in a game and note where you hesitate."},
+      {id:base+"focus",date:day(1),theme:tag,type:"Drill",minutes,title,instructions:tag==="Calculation"?"Compare two moves. For each one, picture their best reply and what you would play next. Now test your prediction on the board.":step,next:"Write down the first clue you missed in each position."},
       {id:base+"review",date:day(3),theme:tag,type:"Study",minutes:15,title:"Replay a turning point",gameId:source?.id,instructions:source?"Against "+source.opponent+", find a second candidate before opening the best line. Test the opponent’s strongest reply on the board.":"Choose a recent rapid game, find the first decision you regret and try another move.",next:"Keep one short cue to use before your next move."},
-      {id:base+"play",date:day(5),theme:tag,type:"Study",minutes:35,title:"Play a 15+10 rapid game",instructions:"Choose an opponent within 150 rating points. After the game, sync and check whether you caught the same threat this time.",next:"Review the game and tag the decision that mattered most."},
+      {id:base+"play",date:day(5),theme:tag,type:"Study",minutes:35,title:"Play a 15+10 rapid game",instructions:"Start with 15 minutes and add 10 seconds after each move. Refresh after the game and find one moment where you used this week’s lesson.",next:"Review the game and tag the decision that mattered most."},
       {id:base+"test",date:day(6),theme:tag,type:"Drill",minutes:10,title:"Test your recall",instructions:"Retry any missed puzzles without hints. Look back at this week’s saved reviews and name one recurring mistake.",next:"Choose one habit to carry into the next week."}
     ]};
 }
@@ -33,18 +33,22 @@ export function trainingPlan(data:Dashboard,week:string):CoachingWeek {
   const plan=scheduledPlan(data,week);
   // Add a targeted block for the newest incomplete studies without rewriting a logged session.
   const recent=data.games.filter(g=>data.reports[g.id] && g.pgn).slice(0,8);
-  const queued=recent.filter(g=>!data.activities.some(a=>a.drill==="focus-"+g.id));
-  const featured=queued.find(g=>data.reports[g.id].issues>0) || queued[0];
-  if(!featured) return plan;
-  const report=data.reports[featured.id];
-  const action=data.reviews[featured.id]?.next || report.review.next;
-  const theme=report.review.tags[0]||"Calculation";
-  const add={id:"focus-"+featured.id,date:dateKey(),type:"Drill",title:"Decision vs "+featured.opponent,theme,minutes:8,gameId:featured.id,
-    instructions:report.summary+" "+action,next:"Try this position tomorrow without the engine. Predict the reply before moving."};
-
+  const logged=(g:Game)=>data.activities.find(a=>a.drill==="focus-"+g.id);
+  const featured=recent.find(g=>!logged(g)&&data.reports[g.id].issues>0);
+  const finished=data.games.filter(g=>{const a=logged(g);return data.reports[g.id]&&a&&a.date>=week&&a.date<=dateKey()});
+  function block(g:Game){
+    const entry=logged(g);
+    const report=data.reports[g.id];
+    return {id:"focus-"+g.id,date:entry?.date||dateKey(),type:"Drill",title:"Decision vs "+g.opponent,theme:report.review.tags[0]||"Calculation",minutes:entry?.minutes||8,gameId:g.id,
+      instructions:entry?report.summary:"Pause before your original move. Choose two possible moves, predict the strongest reply to each, then compare your idea with the game.",
+      next:"Retry this position on a later day without help. Explain what your move prevents."};
+  }
+  const sessions=[...(featured?[block(featured)]:[]),...plan.sessions,...finished.map(block)];
+  if(!featured) return {...plan,sessions};
+  const theme=block(featured).theme;
   const repeats=recent.filter(g=>data.reports[g.id].review.tags.includes(theme)).length;
-  return {...plan,focus:action||plan.focus,sample:(repeats?theme+" appeared in "+repeats+" of the last "+recent.length+" automatic reviews. ":"")+"Start with "+featured.opponent+" and compare your move with the strongest reply. Your planned sessions are still available.",
-    sessions:[add,...plan.sessions,...recent.filter(g=>data.activities.some(a=>a.drill==="focus-"+g.id && a.date>=week)).map(g=>({...add,id:"focus-"+g.id,gameId:g.id,date:data.activities.find(a=>a.drill==="focus-"+g.id)!.date,title:"Decision vs "+g.opponent,instructions:data.reports[g.id].summary,theme:data.reports[g.id].review.tags[0]||"Calculation"}))]};
+  return {...plan,focus:theme+" · Compare two moves against "+featured.opponent+" and explain which one survives the reply.",
+    sample:(repeats?theme+" appeared in "+repeats+" of your last "+recent.length+" automatic reviews. ":"")+"This short session uses a turning point from a recent game. Log it to bring up the next one.",sessions};
 }
 
 type PlanProps = {data:Dashboard;nav:(dest:string)=>void;review:(g:Game)=>void;log:(preset:Partial<Activity>)=>void;edit:(a:Activity)=>void};
@@ -58,10 +62,17 @@ export function PracticePlan({data,nav,review,log,edit}:PlanProps) {
   const todo=plan.sessions.filter(s=>!linked(s.id));
   const done=plan.sessions.length-todo.length;
   const lead=todo.find(s=>s.date===today) || todo[0];
-  const queue=data.puzzles.filter(p=>needsPractice(data.puzzleResults[p.id]));
+  const due=data.puzzles.filter(p=>reviewDue(data.puzzleResults[p.id],today));
+  const nextDate=data.puzzles.map(p=>recallDate(data.puzzleResults[p.id])).filter((d):d is string=>!!d&&d>today).sort()[0];
   const target=nextPuzzle(data.puzzleResults,undefined,data.puzzles);
   const [selected,select]=useState<string|undefined>();
   const active=plan.sessions.find(s=>s.id===selected) || lead || plan.sessions[0];
+  const train=target && (!data.puzzleResults[target.id]||due.length>0) ? target : undefined;
+  const replay=data.games.find(g=>g.id===train?.gameId&&g.pgn)
+    ||data.games.find(g=>g.id===active?.gameId&&g.pgn)||data.games.find(g=>g.pgn&&data.reviews[g.id]);
+  const theme=train?.theme || active?.theme || "";
+  const twinFocus=theme==="Time management"?"Calculation":theme==="Recaptures"||drills[theme]?theme:theme?"Missed tactics":"";
+  const twin=()=>nav("sparring/drill"+(twinFocus?"/"+encodeURIComponent(twinFocus):""));
   return <>
     <section className="plan-cover">
       <div className="focus-tag"><CalendarDays size={17}/>{weekLabel(plan.week)}</div>
@@ -69,13 +80,35 @@ export function PracticePlan({data,nav,review,log,edit}:PlanProps) {
       <p>{plan.focus}</p>
       <progress aria-label="Weekly sessions" value={done} max={plan.sessions.length}/>
     </section>
+    {!past&&<section className="panel lesson-path" aria-label="Today’s lesson">
+      <header><h2>Today’s lesson</h2>
+        <span>{due.length?due.length+(due.length===1?" puzzle due":" puzzles due"):nextDate?"Next recall · "+formatDate(nextDate):"Practice in order"}</span>
+      </header>
+      <div className="lesson-steps">
+        {train&&<button type="button" onClick={()=>nav("puzzles/"+train.id)}>
+          <Puzzle size={19}/><span><b>{needsPractice(data.puzzleResults[train.id])?"Retry without hints":due.length?"Recall the idea":"Find a move"}</b>
+          <span>{train.title} · {train.fen.split(" ")[1]==="w"?"White":"Black"} to move. {train.goal==="mate-one"?"Explain why the king cannot escape.":"Predict the reply before you move."}</span></span>
+        </button>}
+        {replay&&<button type="button" onClick={()=>review(replay)}>
+          <BookOpen size={19}/><span><b>Replay vs {replay.opponent}</b>
+          <span>Compare your move with another choice. What did your opponent get to do?</span></span>
+        </button>}
+        <button type="button" onClick={twin}>
+          <Swords size={19}/><span><b>Try five moves</b>
+          <span>{twinFocus?twinFocus+" · ":""}Face your Twin. Name the threat before each turn and retry a missed decision.</span></span>
+        </button>
+        {!train&&!replay&&<button type="button" onClick={()=>nav("games")}>
+          <BookOpen size={19}/><span><b>Bring in a game</b><span>Import a game to build puzzles from your own decisions.</span></span>
+        </button>}
+      </div>
+    </section>}
     <div className="split-plan">
       <Card title="Session plan" action={data.coachingWeek && program.week!==data.coachingWeek.week?<button className="text-button" onClick={()=>{setPast(!past);select(undefined);}}>{past?"Current week":"First week"}</button>:undefined}>
         <div className="timeline">
           {plan.sessions.map(s=>{
             const game=data.games.find(g=>g.id===s.gameId);
             const recorded=linked(s.id), open=s===active;
-            const match=data.puzzles.find(p=>p.gameId===s.gameId && !data.puzzleResults[p.id]?.solvedOn)||data.puzzles.find(p=>p.gameId===s.gameId);
+            const match=nextPuzzle(data.puzzleResults,undefined,data.puzzles.filter(p=>p.gameId===s.gameId));
             return <article className={(open?"selected ":"")+(recorded?"complete":"")} key={s.id}>
               <button type="button" className="session-info" onClick={()=>select(s.id)} aria-expanded={open}>
                 <span className="session-date">{formatDate(s.date,{weekday:"short"})}<strong>{parseDate(s.date).getDate()}</strong></span>
@@ -85,6 +118,7 @@ export function PracticePlan({data,nav,review,log,edit}:PlanProps) {
               {open&&<div className="session-body"><p>{s.instructions}</p><div className="inline-actions">
                 {game && <button className="button subtle" onClick={()=>review(game)}>Review game</button>}
                 {target && (match||s.type==="Puzzles" || s.id.endsWith("-test")||s.id.endsWith("-warmup"))&&<button className="button subtle" onClick={()=>nav("puzzles/"+(match?.id||target.id))}><Puzzle size={15}/>Solve</button>}
+                {!match&&!game&&s.type==="Drill"&&s.theme!=="Time management"&&<button type="button" className="button subtle" onClick={()=>nav("sparring/drill"+(s.theme==="Recaptures"||drills[s.theme]?"/"+encodeURIComponent(s.theme):""))}><Swords size={15}/>5-move drill</button>}
                 {recorded?<button className="text-button" onClick={()=>edit(recorded)}>Edit session</button>:<button className="button primary" onClick={()=>log({title:s.title,type:s.type,minutes:s.minutes,theme:s.theme,next:s.next,drill:s.id})}><Plus size={15}/>Log session</button>}
               </div></div>}
             </article>;
@@ -92,14 +126,17 @@ export function PracticePlan({data,nav,review,log,edit}:PlanProps) {
         </div>
       </Card>
       <div className="plan-advice">
-        <Card title={queue.length?"Retry without hints":"Up next on the board"} action={<RefreshCw size={18}/>}>
+        <Card title="How to test yourself" action={<BrainCircuit size={20}/>}>
           <div className="lesson-copy">
-            <p>{queue.length?queue.length+" positions still need a clean solve. Come back to the first move and name the threat.":"Play through your own positions, then revisit the ones that needed hints."}</p>
-            {(queue.length?queue.slice(0,4):target?[target]:[]).map(p=><button key={p.id} className="retry-line" onClick={()=>nav("puzzles/"+p.id)}>{p.title}<ArrowRight size={16}/></button>)}
+            <p>Say your plan out loud before checking the answer. “I want to play ___ because if they ___, I can ___.”</p>
+            <aside><Check size={17}/><span>On another day, try the position without hints. Can you still explain why the move works?</span></aside>
+            {due.length>0&&<div className="lesson-recalls"><b>Due for review</b>
+              {due.slice(0,3).map(p=><button type="button" key={p.id} className="retry-line" onClick={()=>nav("puzzles/"+p.id)}>{p.title} · vs {p.opponent}</button>)}
+            </div>}
           </div>
         </Card>
         <Card title="Why this plan?"><div className="lesson-copy"><p>{plan.sample}</p>
-          <p className="helper">Puzzle room solves count automatically. Enter only outside puzzles in the practice log to avoid counting them twice.</p>
+          <p className="helper">Puzzle results and Twin rounds save automatically. Use Log session for the weekly checklist and record only extra time or outside puzzles.</p>
           <button className="text-button" onClick={()=>nav("patterns")}>Compare games<ArrowRight size={15}/></button>
         </div></Card>
       </div>

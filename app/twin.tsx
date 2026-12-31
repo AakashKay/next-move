@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Chess, type Color } from "chess.js";
-import { Check, ChevronDown, ChevronsUp, CircleCheck, CircleX, Crown, Flag, LoaderCircle, Play, RefreshCw, RotateCcw, Swords, Target, Trophy, UserRound } from "lucide-react";
+import { Chess, type Color, type Move } from "chess.js";
+import { Check, ChevronDown, ChevronsUp, Crown, Flag, LoaderCircle, Play, RefreshCw, RotateCcw, Swords, Target, Trophy, UserRound } from "lucide-react";
 import { type Activity, type Dashboard, formatDate, dateKey } from "../lib/model";
 import { TwinEngine, type Tier } from "../lib/twin-engine";
 import { twinProfile } from "../lib/twin-profile";
 import { type Match, type Mode, type Result, type RecordCard, type Turn, colorName, conclusion, counts, decisionLabel, finish, initialFen, playTurn, playerTurns, position, progress, roundLength, score, tiers, timeline } from "../lib/twin-match";
+import { Debrief, HintBox, Ledger, Rules, ReviewBoard, firstFrame, forecast, predictions, type Replay } from "./twin-tutor";
+import { decisionKind, describe, goal, lines, mission, revisit, retrySkill, whyCounted } from "../lib/tutor";
 import { TwinBoard } from "./twin-board";
 import { moveMs } from "./board-motion";
 import type { Write } from "./forms";
@@ -29,7 +31,7 @@ export function TwinInvite({name,playing,open}:{name:string;playing:boolean;open
     <strong><Swords size={17}/>{playing?"Resume":"Play twin"}</strong>
   </button>;
 }
-type Props={data:Dashboard;name:string;active:boolean;setPlaying:(v:boolean)=>void;write:Write;temporary?:boolean;saveDevice?:()=>void};
+type Props={demo?:boolean;drill?:string;data:Dashboard;name:string;active:boolean;setPlaying:(v:boolean)=>void;write:Write;temporary?:boolean;saveDevice?:()=>void};
 const order:Tier[]=["mirror","pro","elite"];
 const pause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 
@@ -45,20 +47,11 @@ function Player({rival,name,side,live,plus,label}:{rival?:boolean;name:string;si
     <strong>{label}</strong>
   </div>;
 }
-function Review({move}:{move:Turn}){
-  const grade=move.grade!;
-  return <div className="tw-lesson">
-    <div><b>{decisionLabel(move)}</b><span className={grade.held===false?"missed":""}>{grade.verdict}</span></div>
-    <p>{grade.explanation}</p>
-    <strong>Stockfish line</strong><p className="tw-variation">{grade.line}</p>
-  </div>;
-}
-
-export function TwinRoom({data,name,active,setPlaying,write,temporary,saveDevice}:Props){
-  const [tier,chooseTier]=useState<Tier>("pro");
-  const [mode,chooseMode]=useState<Mode>("game");
+export function TwinRoom({demo,drill,data,name,active,setPlaying,write,temporary,saveDevice}:Props){
+  const [tier,chooseTier]=useState<Tier>(demo?"mirror":"pro");
+  const [mode,chooseMode]=useState<Mode>(drill?"round":"game");
   const [side,chooseSide]=useState<Color>("w");
-  const [theme,chooseTheme]=useState("");
+  const [theme,chooseTheme]=useState(drill==="drill"?"":drill||"");
   const [index,chooseIndex]=useState(0);
   const [match,setMatch]=useState<Match>();
   const [done,setDone]=useState<Result>();
@@ -69,7 +62,19 @@ export function TwinRoom({data,name,active,setPlaying,write,temporary,saveDevice
   const [error,setError]=useState(false);
   const [confirmStop,setStop]=useState(false);
   const [selected,setSelected]=useState<number>();
-  const [original,setOriginal]=useState(false);
+  const [frame,setFrame]=useState<Replay>(firstFrame);
+  const [coach,setCoach]=useState(false);
+  const [guess,predict]=useState("");
+  const [help,hint]=useState<{fen:string;move?:Move;loading?:boolean;show?:boolean;error?:boolean}>();
+  const requested=useRef("");
+  useEffect(()=>{
+    const next=active&&drill?drill:"";
+    if(next && requested.current!==next && !running && !unsaved && !saving){
+      chooseMode("round");chooseIndex(0);setDone(undefined);setMatch(undefined);setSelected(undefined);
+      chooseTheme(next==="drill"?"":next);
+    }
+    requested.current=next;
+  },[active,drill]);
   const engine=useRef<TwinEngine|null>(null);
   const lock=useRef(false);
   const elapsed=useRef(0);
@@ -92,7 +97,14 @@ export function TwinRoom({data,name,active,setPlaying,write,temporary,saveDevice
   const review=done&&selected!==undefined?decisions[selected]:undefined;
   const previous=match?.turns.at(-1);
   const last=pending?.uci??previous?.uci;
-  const fen=review?(original?review.after:review.before):pending?.fen??(match?position(match):choice);
+  const replayLine=review&&match?lines(match,review)[frame.path]:undefined;
+  const replayMove=replayLine?.[frame.step-1];
+  const fen=review?(replayMove?.after??review.before):pending?.fen??(match?position(match):choice);
+  const drillMode=match?match.mode==="round":mode==="round";
+  const assist=help?.fen===fen?help:undefined;
+  const starting=mission(match?.fen??choice,match?.theme??focus.theme,match?match.leadIn:starter.leadIn);
+  const question=mission(fen,match?.theme??focus.theme,previous?.uci);
+  const due=revisit(history,new Date().setHours(0,0,0,0));
   const diff=material(fen,player);
   const ready=running&&!error&&!working&&active&&new Chess(fen).turn()===player;
   const check=new Chess(fen).inCheck();
@@ -127,8 +139,19 @@ export function TwinRoom({data,name,active,setPlaying,write,temporary,saveDevice
   function complete(current:Match,result:Result){
     engine.current?.dispose();engine.current=null;
     stopClock();setWorking(false);lock.current=false;setError(false);setPending(undefined);
-    setMatch(current);setDone(result);setSelected(undefined);setOriginal(false);
+    setMatch(current);setDone(result);setSelected(undefined);setFrame(firstFrame);
     void save(finish(current,result,elapsed.current));
+  }
+  async function requestHint(){
+    if(!ready||lock.current||assist?.loading)return;
+    if(assist?.move){hint({...assist,show:true});return}
+    const bot=engine.current??new TwinEngine();
+    engine.current=bot;
+    hint({fen,loading:true});
+    try{
+      const uci=await bot.hint(fen);
+      if(engine.current===bot)hint({fen,move:new Chess(fen).move(uci)});
+    }catch{if(engine.current===bot)hint({fen,error:true})}
   }
   async function respond(start:Match,uci?:string){
     if(lock.current)return;
@@ -143,10 +166,12 @@ export function TwinRoom({data,name,active,setPlaying,write,temporary,saveDevice
         const played=new Chess(before).move(uci);
         setPending({fen:played.after,uci});
         const grade=await bot.grade(before,uci);
+        if(help?.fen===before&&help.move)grade.guided=true;
+        if(guess)grade.prediction=guess;
         if(engine.current!==bot)return;
         const pressure=current.turns.at(-1)?.pressure??(current.mode==="round");
         current=playTurn(current,uci,pressure,"",grade);
-        setPending(undefined);setMatch(current);
+        setPending(undefined);setMatch(current);predict("");hint(undefined);
         const end=conclusion(current);
         if(end){complete(current,end);return}
       }
@@ -169,18 +194,21 @@ export function TwinRoom({data,name,active,setPlaying,write,temporary,saveDevice
   }
   function launch(seed?:Match,again?:Turn){
     if(lock.current||unsaved||saving)return;
+    const skill=again&&seed?retrySkill(seed,again):seed?.theme??focus.theme;
     const m:Match={id:crypto.randomUUID(),tier:seed?.tier??tier,color:seed?.color??player,mode:again?"round":seed?.mode??mode,
-      theme:seed?.theme??focus.theme,cue:seed?.cue??focus.cue,started:Date.now(),turns:[],
+      theme:skill,cue:fresh.focuses.find(f=>f.theme===skill)?.cue??focus.cue,started:Date.now(),turns:[],
+      leadIn:again&&seed?(seed.turns.indexOf(again)===0?seed.leadIn:seed.turns[seed.turns.indexOf(again)-1]?.uci):seed?seed.leadIn:mode==="round"?starter.leadIn:undefined,
       original:again?undefined:seed?seed.original:mode==="round"?starter.original:undefined,
       fen:again?.before??seed?.fen??choice,source:again?"Retry · move "+again.before.split(" ")[5]:seed?.source??(mode==="game"?"Starting position":starter.label)};
+    hint(undefined);predict("");setError(false);
     frozen.current=fresh;
-    setDone(undefined);setSelected(undefined);setPending(undefined);setOriginal(false);setMatch(m);
+    setDone(undefined);setSelected(undefined);setPending(undefined);setFrame(firstFrame);setMatch(m);
     elapsed.current=0;since.current=Date.now();top();
     if(new Chess(m.fen).turn()!==m.color)void respond(m);
   }
   function setup(){
     engine.current?.dispose();engine.current=null;lock.current=false;
-    setMatch(undefined);setDone(undefined);setSelected(undefined);setOriginal(false);setStop(false);setPending(undefined);setError(false);setWorking(false);
+    hint(undefined);predict("");setMatch(undefined);setDone(undefined);setSelected(undefined);setFrame(firstFrame);setStop(false);setPending(undefined);setError(false);setWorking(false);
     top();
   }
   function end(){
@@ -189,7 +217,7 @@ export function TwinRoom({data,name,active,setPlaying,write,temporary,saveDevice
     complete(match,match.mode==="game"?{outcome:"Loss",detail:"Resigned"}:{outcome:"Stopped",detail:"Ended early"});
   }
   function reviewGame(row:RecordCard){
-    setMatch(row);setDone(row);setSelected(undefined);setOriginal(false);top();
+    setMatch(row);setDone(row);setSelected(undefined);setFrame(firstFrame);top();
     chooseTier(row.tier);chooseTheme(row.theme);chooseMode(row.mode);chooseSide(row.color);
   }
   const focusText=focus.count?focus.count+" of "+profile.reviewed+" reviewed games":"Practice theme";
@@ -203,25 +231,40 @@ export function TwinRoom({data,name,active,setPlaying,write,temporary,saveDevice
   </div>;
   const turnLabel=error?"Paused":working?"Thinking…":check?"Check · your move":"Your move";
   const stopText=error||!decisions.length?"Discard match":match?.mode==="game"?"Resign":"End round";
-  const displayMove=review?(original?review.uci:undefined):last;
+  const displayMove=review?replayMove?.lan:match?last??match.leadIn:mode==="round"?starter.leadIn:undefined;
   const pressureScore=match?counts(match):{held:0,total:0};
-  const missed=decisions.findIndex(t=>t.pressure && t.grade?.held===false);
-  const crucial=missed>=0?missed:decisions.findIndex(t=>t.grade?.held===false);
-  const canRetry=review?.pressure?review:missed>=0?decisions[missed]:undefined;
+  const missed=decisions.findIndex(t=>decisionKind(t)==="Missed");
+  const crucial=missed>=0?missed:decisions.findIndex(t=>!t.grade?.guided&&t.grade?.held===false);
+  const needsHelp=decisions.findIndex(t=>t.grade?.guided);
+  const recommended=crucial>=0?crucial:needsHelp>=0?needsHelp:Math.max(0,decisions.findIndex(t=>t.pressure&&t.grade?.held));
+  const nextKey=previous?.pressure??drillMode;
+  const reveal=ready&&assist?.show?assist.move?.lan:undefined;
+  function see(i:number|undefined,path:Replay["path"]="played"){
+    setSelected(i);setFrame({path,step:0});
+    if(stage.current&&stage.current.getBoundingClientRect().top< -80)top();
+  }
+  const peer=lastDecision&&previous&&!previous.grade?previous:undefined;
+  const lesson=done&&match&&decisions[recommended]?mission(decisions[recommended].before,retrySkill(match,decisions[recommended]),match.turns[match.turns.indexOf(decisions[recommended])-1]?.uci??match.leadIn):undefined;
+  const nextStart=focus.starts.find(x=>x.fen!==match?.fen);
+  function newPosition(){
+    if(!match||!nextStart)return;
+    const n=focus.starts.findIndex(x=>x.fen===match.fen);
+    const start=focus.starts[(n+1)%focus.starts.length];
+    launch({...match,mode:"round",fen:start.fen,color:new Chess(start.fen).turn(),leadIn:start.leadIn,source:start.label,original:start.original});
+  }
 
   return <section className="tw-room" aria-label="Sparring Twin">
     <div className={"tw-arena"+(!match?" setup":"")} ref={stage}>
       <div className="tw-stage">
         <Player rival name={rival} side={player==="w"?"b":"w"} live={running&&working} plus={-diff} label={running&&working?"Thinking…":colorName(player==="w"?"b":"w")}/>
-        <TwinBoard fen={fen} orientation={player} disabled={!ready}
+        <TwinBoard fen={fen} orientation={player} disabled={!ready||!!assist?.loading}
           lastMove={displayMove?{from:displayMove.slice(0,2),to:displayMove.slice(2,4)}:undefined}
-          hint={review&&!original?review.grade?.best:undefined}
+          hint={review&&frame.path==="suggested"&&!frame.step?review.grade?.best:reveal}
+          clue={ready&&!reveal?assist?.move?.from:undefined}
           onMove={uci=>{if(match&&ready)void respond(match,uci)}}/>
         <Player name={name+" (you)"} side={player} plus={diff} live={ready} label={ready?check?"Check · move":"Your move":colorName(player)}/>
-        {review&&<div className="tw-switch">
-          <button aria-pressed={original} onClick={()=>setOriginal(true)}>Played {review.san}</button>
-          <button aria-pressed={!original} onClick={()=>setOriginal(false)}>Best {review.grade?.bestSan}</button>
-        </div>}
+        {review&&match&&<ReviewBoard match={match} turn={review} frame={frame} change={setFrame}
+          again={saving||unsaved?undefined:()=>launch(match,review)}/>}
       </div>
       <div className="tw-panel">
         <header className={"tw-identity "+level}>
@@ -240,7 +283,7 @@ export function TwinRoom({data,name,active,setPlaying,write,temporary,saveDevice
               <button aria-pressed={mode==="round"} onClick={()=>chooseMode("round")}><Target size={16}/>5-move drill</button>
               <button aria-pressed={mode==="game"} onClick={()=>chooseMode("game")}><Swords size={16}/>Full game</button>
             </div>
-            <label className="tw-choice"><b>Target weakness</b><span>{focusText}</span>
+            <label className="tw-choice"><b>Skill to practice</b><span>{focusText}</span>
               <select value={focus.theme} onChange={e=>{chooseTheme(e.target.value);chooseIndex(0)}}>{profile.focuses.map(f=><option key={f.theme} value={f.theme}>{f.theme}{f.count?" ("+f.count+")":""}</option>)}</select>
               <ChevronDown size={17}/>
             </label>
@@ -248,46 +291,72 @@ export function TwinRoom({data,name,active,setPlaying,write,temporary,saveDevice
             {focus.starts.length>1&&<button className="text-button" onClick={()=>chooseIndex((index+1)%focus.starts.length)}><RefreshCw size={14}/>Switch position</button>}</div>
               :<div className="tw-switch" aria-label="Play as" role="group">{(["w","b"] as Color[]).map(s=><button key={s} aria-pressed={side===s} onClick={()=>chooseSide(s)}><i className={"tw-color "+s}/>{colorName(s)}</button>)}</div>}
           </div>
-          <button className="button primary tw-play" onClick={()=>launch()}><Play size={18} fill="currentColor"/>Play as {colorName(player)}</button>
-          <p className="tw-muted">{mode==="round"?"Play five moves against your twin, then review the turning points.":"Untimed, from move one. Your twin can use your own openings. Review your decisions after the game."}</p>
+          {mode==="round"?<div className="tt-mission">
+            <div className="tw-eyebrow"><Target size={16}/>Your goal as {colorName(player)}</div>
+            <h2>{starting.title}</h2><p>{starting.question}</p>
+            <p>Play five moves of your own, unless the game ends sooner. Aim to avoid a major error on each key move. You don’t need to win.</p>
+          </div>:<label className="tt-coach"><input type="checkbox" checked={coach} onChange={e=>setCoach(e.target.checked)}/>Coach me during play</label>}
+          <button className="button primary tw-play" onClick={()=>launch()}><Play size={18} fill="currentColor"/>{mode==="round"?"Start drill":"Play"} as {colorName(player)}</button>
+          {mode==="round"?<><p className="tw-muted">The first decision and later challenges to this skill count. Other moves are practice.</p><Rules/></>:
+          <p className="tw-muted">{coach?"Get thinking prompts after each reply, without revealing a move.":"Untimed, from move one. Review your decisions after the game."}</p>}
+          {due&&<button className="tt-due" onClick={()=>launch(due.card,due.turn)}><RotateCcw size={18}/><span><b>Try a past miss from memory</b><small>{retrySkill(due.card,due.turn)} · {tiers[due.card.tier].name} · {formatDate(dateKey(new Date(due.card.ended)))}</small></span></button>}
           <details><summary>How your twin plays</summary><p>{profile.styleDetail}</p><p>Stockfish chooses from strong moves that fit your habits and challenge the selected weakness. Higher tiers search deeper and allow fewer deviations. These levels have no fixed Elo.</p></details>
         </div>:running?<div className="tw-body">
           <div className="tw-between"><h2 role="status">{working&&<LoaderCircle size={20} className="spinning"/>}{turnLabel}</h2>
             <span className="tw-meta">{match.mode==="round"?decisions.length+" / "+roundLength+" moves":"Move "+fen.split(" ")[5]}</span></div>
-          {match.mode==="round"&&<div className="tw-steps">{Array.from({length:roundLength},(_,i)=><i key={i} className={i<decisions.length?"filled":""}/>)}</div>}
+          {drillMode&&<Ledger match={match}/>}
           {error?<div className="tw-note" role="alert"><h3>Stockfish paused</h3><p>Check your connection and retry from the current position.</p>
             <button className="button subtle" onClick={()=>void respond(match,pending?.uci)}><RotateCcw size={16}/>Retry</button></div>:
-            <div className="tw-note">
-              <div className="tw-eyebrow"><Target size={15}/>{match.theme}</div>
-              <p>{match.mode==="round"&&previous?.reason?decisionLabel(previous)+" · "+previous.reason:match.cue}</p>
-            </div>}
-          {match.mode==="game"&&!!bookPly?.length&&<p className="tw-muted">From your own openings · {bookPly.map(decisionLabel).join(" · ")}</p>}
-          {decisions.length===1&&comparison}
-          {match.mode==="round"&&lastDecision&&<div className="tw-latest"><b>{decisionLabel(lastDecision)} · {lastDecision.grade?.verdict}</b>
-            <p>{lastDecision.grade?.held===false?"Stockfish preferred "+lastDecision.grade.bestSan+". Compare the lines after this round.":lastDecision.grade?.held===null?lastDecision.grade.explanation:lastDecision.grade?.bestSan===lastDecision.san?"You found Stockfish’s top choice.":"Stockfish also considered "+lastDecision.grade?.bestSan+"."}</p></div>}
+            ready&&(drillMode||coach)?<>
+              <div className="tt-mission" aria-live="polite">
+                <div className="tw-eyebrow"><Target size={16}/>{nextKey?"Key moment":"Practice move"} · {match.theme}</div>
+                <h3>{!previous?starting.title:check||nextKey?question.title:"What changed?"}</h3>
+                {previous&&<p><b>Twin played {previous.san}</b> · {previous.reason}</p>}
+                {(!previous||check||nextKey||!previous.reason.endsWith("?"))&&<p>{!previous?starting.question:check||nextKey?question.question:"Check for threats before making your own plan. What could the Twin take next?"}</p>}
+                {drillMode&&<HintBox move={assist?.move} reveal={!!assist?.show} failed={!!assist?.error} loading={!!assist?.loading} show={requestHint}/>}
+              </div>
+              {drillMode&&decisions.length<roundLength-1&&<details className="tt-predict">
+                <summary>{guess?"Your prediction · "+guess:"Predict their reply (optional)"}</summary>
+                <p>Why does your move work? Choose what you expect the Twin to do, then play. A capture with check counts as check.</p>
+                <div className="tw-switch">{predictions.map(x=><button key={x} aria-pressed={guess===x} onClick={()=>predict(x===guess?"":x)}>{x}</button>)}</div>
+              </details>}
+            </>:working?(drillMode||coach)&&<div className="tt-mission tt-thinking"><div className="tw-eyebrow">{match.theme}</div><h3>Picture the next move</h3><p>Can the Twin give check, make a capture or threaten a piece?</p></div>:<div className="tw-note"><h3>{match.theme}</h3><p>{match.cue}</p></div>}
+          {drillMode&&lastDecision&&<div className="tt-last" role="status">
+            <b>{decisionLabel(lastDecision)} · {lastDecision.grade?.verdict} · {decisionKind(lastDecision)}</b>
+            <p>{whyCounted(match,lastDecision)}</p>
+            {lastDecision.grade?.held!=null&&<p>{lastDecision.grade.best===lastDecision.uci?describe(new Chess(lastDecision.before).move(lastDecision.uci)):<><b>Stockfish analysis</b> · {lastDecision.grade.explanation}</>}</p>}
+            {peer&&lastDecision.grade?.prediction&&<p>{forecast(lastDecision.grade.prediction,peer)}</p>}
+          </div>}
+          {!drillMode&&<label className="tt-coach"><input type="checkbox" checked={coach} onChange={e=>setCoach(e.target.checked)}/>Coach me during play</label>}
+          {!drillMode&&!!bookPly?.length&&<p className="tw-muted">From your own openings · {bookPly.map(decisionLabel).join(" · ")}</p>}
           {!previous&&<p className="tw-muted">Drag a piece or tap it, then tap its destination.</p>}
-          {!!previous&&<div className="tw-moves" aria-label="Recent moves">{match.turns.slice(-10).map((t,i)=><span key={i} className={t.grade?"own":""}>{decisionLabel(t)}</span>)}</div>}
-          <div className="tw-between"><span className="tw-meta">{match.mode==="game"?"Review after play":score(match)}</span><button className="button subtle" disabled={working} onClick={()=>setStop(true)}><Flag size={15}/>{stopText}</button></div>
+          {!drillMode&&!!previous&&<div className="tw-moves" aria-label="Recent moves">{match.turns.slice(-10).map((t,i)=><span key={i} className={t.grade?"own":""}>{decisionLabel(t)}</span>)}</div>}
+          <div className="tw-between"><span className="tw-meta">{!drillMode?"Review after play":pressureScore.total?score(match):"No scored moves yet"}</span><button className="button subtle" disabled={working} onClick={()=>setStop(true)}><Flag size={15}/>{stopText}</button></div>
+          {drillMode&&<Rules/>}
         </div>:done&&<div className="tw-body">
           <div className="tw-between"><h2>{done.outcome==="Complete"?"Round complete":done.outcome==="Stopped"?"Round stopped":done.outcome}</h2>
             <span className="tw-meta">{done.detail}</span></div>
-          <div className="tw-note"><h3>{pressureScore.total?score(match)+" under pressure":"No scored pressure tests"}</h3>
-            <p>{crucial>=0?"Look again at "+decisionLabel(decisions[crucial])+". Try "+decisions[crucial].grade?.bestSan+" and compare the reply.":pressureScore.total?"You avoided a major error on each scored test. Try another position.":"Try a focused round to test this weakness directly."}</p>
-          </div>
-          {comparison}
-          {match.mode==="game"&&!!bookPly?.length&&<p className="tw-muted">From your own openings · {bookPly.map(decisionLabel).join(" · ")}</p>}
-          <h3>Review your moves</h3>
-          <div className="tw-moves" aria-label="Review decisions">{decisions.map((t,i)=><button key={i} onClick={()=>{setSelected(i);setOriginal(false)}} aria-pressed={selected===i} className={t.grade?.held===false?"missed":""}>
-            {t.grade?.held===false?<CircleX size={14}/>:t.grade?.held?<CircleCheck size={14}/>:null}{decisionLabel(t)}{t.pressure&&<Target size={13} aria-label="Pressure test"/>}</button>)}
-            <button aria-pressed={selected===undefined} onClick={()=>setSelected(undefined)}>Final board</button>
-          </div>
-          {review?<Review move={review}/>:<p className="tw-muted">Select a move to compare your choice with Stockfish on the board.</p>}
+          <Ledger match={match} select={i=>see(i)} selected={selected}/>
+          {review?<><Debrief match={match} turn={review} compare={()=>see(selected,"suggested")} show={()=>setFrame({path:"played",step:1})}/>
+            <button className="text-button" onClick={()=>see(undefined)}>Show final board</button></>:
+            !!decisions.length&&<div className="tt-mission">
+              <div className="tw-eyebrow">Your next step</div>
+              <h3>{crucial>=0?"Revisit ":needsHelp>=0?"Try without help · ":"Explain why this worked · "}{decisionLabel(decisions[recommended])}</h3>
+              <p>{lesson?.question??goal(match.theme)[2]}</p>
+              <div className="tw-actions">
+                <button className="button primary" onClick={()=>see(recommended)}>Review this move</button>
+                <button disabled={saving||!!unsaved} className="button subtle" onClick={()=>launch(match,decisions[recommended])}>Retry position</button>
+              </div>
+            </div>}
+          {comparison&&<details><summary>Compare with your original game</summary>{comparison}</details>}
+          <Rules/>
+          {!drillMode&&!!bookPly?.length&&<p className="tw-muted">From your own openings · {bookPly.map(decisionLabel).join(" · ")}</p>}
           {unsaved&&!saving?<div role="alert"><p>Couldn’t save this result. Keep this tab open.</p><button className="button subtle" onClick={()=>void save(unsaved)}>Retry save</button> <button className="text-button" onClick={()=>{setUnsaved(undefined);setup()}}>Discard result</button></div>:<>
-            {saving?<p role="status">Saving result…</p>:<p className="tw-saved"><Check size={15}/>Saved in your practice log</p>}
+            {saving?<p role="status">Saving result…</p>:<p className="tw-saved"><Check size={15}/>{demo?"Saved for this demo session":"Saved in your practice log"}</p>}
             <div className="tw-actions">
-              {canRetry&&<button disabled={saving} className="button primary" onClick={()=>launch(match,canRetry)}>Retry position</button>}
-              <button disabled={saving} className={"button "+(canRetry?"subtle":"primary")} onClick={()=>launch(match)}><RotateCcw size={16}/>Rematch</button>
-              <button className="button subtle" disabled={saving} onClick={setup}>New match</button>
+              {drillMode&&nextStart&&<button disabled={saving} className="button primary" onClick={newPosition}>New position</button>}
+              <button disabled={saving} className="button subtle" onClick={()=>launch(match)}><RotateCcw size={16}/>Rematch</button>
+              <button className="button subtle" disabled={saving} onClick={setup}>Change setup</button>
             </div>
           </>}
         </div>}
@@ -296,15 +365,15 @@ export function TwinRoom({data,name,active,setPlaying,write,temporary,saveDevice
     {temporary&&<div className="tw-local"><span>Progress stays in this tab until you save it on this device.</span><button className="text-button" onClick={saveDevice}>Save on device</button></div>}
     <div className="tw-lower">
       <section className="tw-history">
-        <div className="tw-between"><h2><Target size={19}/>Under pressure</h2><span className="tw-meta">{tiers[level].name}</span></div>
+        <div className="tw-between"><h2><Target size={19}/>Key moves</h2><span className="tw-meta">{tiers[level].name}</span></div>
         <h3>{focus.theme}</h3>
-        <div className="tw-numbers">{stats.count?<><b>{stats.all}/{stats.count}</b> tests held</>:<span>Your first scored test sets the baseline.</span>}</div>
+        <div className="tw-numbers">{stats.count?<><b>{stats.all} of {stats.count}</b> passed</>:<span>Your first scored test sets the baseline.</span>}</div>
         {stats.n>=2?<div className="tw-trend">{[["First",stats.first],["Latest",stats.recent]].map(([title,total])=><div key={title}><span>{title} {stats.n}</span>
-          <progress max={stats.n} value={Number(total)} aria-label={title+" tests held"}/><b>{total}/{stats.n}</b></div>)}
-            <p className="tw-muted">{stats.first===stats.recent?"You held the same number of tests in both groups.":stats.recent>stats.first?"You held "+(stats.recent-stats.first)+" more in the latest group.":"You held "+(stats.first-stats.recent)+" fewer in the latest group. Revisit the missed positions."}</p></div>:
-          <p className="tw-muted">First and latest results appear after four scored tests on this theme and tier.</p>}
-        <details><summary>What counts as a hold?</summary><p>The first decision in a drill and replies to threats linked to your focus count as tests. A hold means Stockfish found no mistake or blunder. Inaccuracies still count as holds. Forced moves and positions already down at least four pawns in evaluation are excluded.</p>
-          <p>Results include retries. The comparison uses up to five tests in each group without overlap.</p></details>
+          <progress max={stats.n} value={Number(total)} aria-label={title+" key moves passed"}/><b>{total}/{stats.n}</b></div>)}
+            <p className="tw-muted">{stats.first===stats.recent?"You passed the same number of key moves in both groups.":stats.recent>stats.first?"You passed "+(stats.recent-stats.first)+" more in the latest group.":"You passed "+(stats.first-stats.recent)+" fewer in the latest group. Revisit the missed positions."}</p></div>:
+          <p className="tw-muted">First and latest results appear after four scored key moves on this theme and tier.</p>}
+        <p className="tw-muted">This includes retries on this tier and skill. Hints don’t count. Each group uses up to five different turns.</p>
+        <Rules/>
       </section>
       <section className="tw-history"><div className="tw-between"><h2><Trophy size={19}/>Head to head</h2><span className="tw-meta">{tiers[level].name} · Full games</span></div>
         <div className="tw-record"><b>{stats.wins} <span>Won</span></b><b>{stats.draws} <span>Drawn</span></b><b>{stats.losses} <span>Lost</span></b></div>

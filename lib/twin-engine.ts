@@ -4,7 +4,7 @@ import { assess, feedback, finalEvaluation, labelOf, moveKey, pieceNames, variat
 export type Tier = "mirror" | "pro" | "elite";
 export type Style = { aggression: number; development: number; trades: number };
 export type Grade = {
-  held: boolean | null; verdict: string; best: string; bestSan: string; line: string; explanation: string;
+  prediction?:string; guided?:boolean; continuation?:string[]; held: boolean | null; verdict: string; best: string; bestSan: string; line: string; explanation: string;
 };
 export type Reply = { uci: string; reason: string; pressure: boolean };
 
@@ -155,6 +155,11 @@ export class TwinEngine {
     return task;
   }
 
+  async hint(fen:string) {
+    const [best]=await this.search(new Chess(fen),gradeNodes);
+    return best.line[0];
+  }
+
   async grade(fen: string, uci: string): Promise<Grade> {
     const board = new Chess(fen);
     const player = sign(board);
@@ -172,7 +177,7 @@ export class TwinEngine {
     };
     const after = finalEvaluation(afterBoard) ?? (await this.search(afterBoard, gradeNodes))[0];
     const grade = assess(move, best, after)!;
-    return { ...details, held: grade.severity < 2, verdict: grade.verdict,
+    return { ...details, continuation:(grade.top?best.line.slice(1):after.line).slice(0,3), held: grade.severity < 2, verdict: grade.verdict,
       explanation: feedback(move, best, grade.top ? {...after, line:best.line.slice(1)} : after, moves) };
   }
 
